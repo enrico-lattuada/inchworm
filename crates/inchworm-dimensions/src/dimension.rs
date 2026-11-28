@@ -192,6 +192,17 @@ impl Dimension {
     pub fn is_irreducible(&self) -> bool {
         self.canonical_form().single_atom().is_some()
     }
+
+    /// The irreducible dimensions `self` is made of, with their exponents: the factors of its
+    /// canonical form, each as a dimension of its own, in canonical order. Empty for the bare
+    /// dimensionless `1`.
+    pub fn irreducible_factors(&self) -> Vec<(Dimension, Exp)> {
+        self.canonical_form()
+            .entries()
+            .iter()
+            .map(|(atom, exp)| (Self::from_atom(atom), *exp))
+            .collect()
+    }
 }
 
 // ---- algebra ----
@@ -1031,6 +1042,54 @@ mod tests {
             ..DimensionData::empty()
         });
         assert!(dimension == other_dimension);
+    }
+
+    mod irreducible_factors {
+        use super::*;
+        use crate::DimRegistry;
+
+        fn mechanics() -> DimRegistry {
+            let mut dims = DimRegistry::new("test-reg");
+            dims.add_base("length", None).unwrap();
+            dims.add_base("mass", None).unwrap();
+            dims.add_base("time", None).unwrap();
+            dims.add_dimensionless_expr("plane_angle", "length / length")
+                .unwrap();
+            dims.add_derived_expr("torque", "mass * length^2 / time^2 / plane_angle")
+                .unwrap();
+            dims
+        }
+
+        #[test]
+        fn lists_the_canonical_factors_as_dimensions() {
+            let dims = mechanics();
+            let get = |name: &str| dims.get(name).unwrap();
+            let factors = get("torque").irreducible_factors();
+            assert_eq!(
+                factors,
+                [
+                    (get("length"), Exp::int(2)),
+                    (get("mass"), Exp::int(1)),
+                    (get("time"), Exp::int(-2)),
+                    (get("plane_angle"), Exp::int(-1)),
+                ]
+            );
+        }
+
+        #[test]
+        fn of_a_dimensionless_kind_is_the_kind_itself() {
+            let dims = mechanics();
+            let plane_angle = dims.get("plane_angle").unwrap();
+            assert_eq!(
+                plane_angle.irreducible_factors(),
+                [(plane_angle.clone(), Exp::int(1))]
+            );
+        }
+
+        #[test]
+        fn of_dimensionless_is_empty() {
+            assert!(Dimension::dimensionless().irreducible_factors().is_empty());
+        }
     }
 
     mod display {
