@@ -86,6 +86,24 @@ impl Entry {
             Entry::Point(point) => refers_to(&point.delta, atom),
         }
     }
+
+    /// Whether this entry is a base unit, other than `atom`, whose dimension has `axis` as a
+    /// factor: a base unit of a compound dimension relies on the base unit of each of its other
+    /// factors.
+    fn is_compound_base_over(&self, axis: &Dimension, atom: &UnitAtom) -> bool {
+        match self {
+            Entry::Delta(own) => {
+                own != atom
+                    && matches!(own.kind, AtomKind::Base)
+                    && own
+                        .dimension
+                        .irreducible_factors()
+                        .iter()
+                        .any(|(factor, _)| factor == axis)
+            }
+            Entry::Point(_) => false,
+        }
+    }
 }
 
 /// Interned prefixed atoms, keyed by (stem id, prefix name), so `km`, `kilometer`,
@@ -273,16 +291,58 @@ impl UnitRegistry {
         self.resolve_ident(name_or_symbol).ok()
     }
 
-    /// Returns this registry's base units, one per irreducible dimension, in no particular order.
+    /// Returns this registry's base units, one per axis: per irreducible dimension that has a unit.
     pub fn base_units(&self) -> impl Iterator<Item = DeltaUnit> + '_ {
         self.bases.values().map(DeltaUnit::from_atom)
     }
 
-    /// Returns the base unit of `dimension`, or `None`.
+    /// Returns the unit of the irreducible `dimension`, or `None` if it has none.
+    ///
+    /// Usually that is the dimension's base unit: `m` for `length`. A base unit of a compound
+    /// dimension adds the axis of its one factor that had no base unit (see
+    /// [`add_base`](Self::add_base)); the unit of that axis is the base unit divided by the base
+    /// units of its other factors. In a registry built on force rather than mass, with `m`, `s`,
+    /// and `N` as base units, the unit of `mass` is `s²·N/m`.
+    ///
+    /// ```
+    /// use inchworm_dimensions::DimRegistry;
+    /// use inchworm_units::{BaseDef, UnitRegistry};
+    ///
+    /// let mut dims = DimRegistry::new("mechanics");
+    /// let length = dims.add_base("length", None).unwrap();
+    /// let mass = dims.add_base("mass", None).unwrap();
+    /// let time = dims.add_base("time", None).unwrap();
+    /// let force = dims.add_derived_expr("force", "mass * length / time^2").unwrap();
+    ///
+    /// let mut ureg = UnitRegistry::new("gravitational", dims);
+    /// ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
+    /// ureg.add_base(BaseDef::new("second", "s", &time)).unwrap();
+    /// ureg.add_base(BaseDef::new("newton", "N", &force)).unwrap();
+    ///
+    /// assert_eq!(ureg.base_unit(&length).unwrap().to_string(), "m");
+    /// assert_eq!(ureg.base_unit(&mass).unwrap().to_string(), "s^2*N/m");
+    /// ```
     ///
     /// An alias of a dimension (`distance := length`) finds the same base unit.
     pub fn base_unit(&self, dimension: &Dimension) -> Option<DeltaUnit> {
-        self.bases.get(dimension).map(DeltaUnit::from_atom)
+        let atom = self.bases.get(dimension)?;
+        let mut unit = DeltaUnit::from_atom(atom);
+        let mut axis_exp = Exp::ONE;
+        for (factor, exp) in atom.dimension.irreducible_factors() {
+            if &factor == dimension {
+                axis_exp = exp;
+                continue;
+            }
+            // `/` and `pow` panic only on exponent overflow. These exponents come from the
+            // canonical form of a dimension that was built without overflowing, and the
+            // atoms divided out are distinct from the base unit's own.
+            unit = unit / self.base_unit(&factor)?.pow(exp);
+        }
+        Some(if axis_exp == Exp::ONE {
+            unit
+        } else {
+            unit.recip()
+        })
     }
 
     fn find_prefix(&self, name: &str) -> Result<&Prefix, UnitError> {
@@ -323,6 +383,7 @@ impl UnitRegistry {
         name: &str,
         symbol: &str,
         dimension: &Dimension,
+        axis: Dimension,
         prefixable: bool,
         aliases: &[Box<str>],
     ) -> UnitAtom {
@@ -337,7 +398,7 @@ impl UnitRegistry {
             aliases: aliases.into(),
         };
         let atom = UnitAtom::new(data);
-        self.bases.insert(dimension.clone(), atom.clone());
+        self.bases.insert(axis, atom.clone());
         self.insert_entry(Entry::Delta(atom.clone()));
         atom
     }
@@ -454,7 +515,11 @@ impl UnitRegistry {
         Ok(())
     }
 
-    fn validate_base_dimension(&self, name: &str, dimension: &Dimension) -> Result<(), UnitError> {
+    fn validate_base_dimension(
+        &self,
+        name: &str,
+        dimension: &Dimension,
+    ) -> Result<Dimension, UnitError> {
         if let Some(registry_id) = dimension.registry_id()
             && registry_id != self.dims().id()
         {
@@ -463,20 +528,23 @@ impl UnitRegistry {
                 right: registry_id,
             }));
         }
-        if !dimension.is_irreducible() {
-            return Err(UnitError::NotIrreducible {
+        let uncovered: Vec<(Dimension, Exp)> = dimension
+            .irreducible_factors()
+            .into_iter()
+            .filter(|(factor, _)| !self.bases.contains_key(factor))
+            .collect();
+        match uncovered.as_slice() {
+            [(axis, exp)] if *exp == Exp::ONE || *exp == -Exp::ONE => Ok(axis.clone()),
+            [] if dimension.is_irreducible() => Err(UnitError::DuplicateBase {
+                name: name.into(),
+                existing: self.bases[dimension].name.to_string(),
+                registry: self.name().into(),
+            }),
+            _ => Err(UnitError::InvalidBaseDimension {
                 name: name.into(),
                 registry: self.name().into(),
-            });
+            }),
         }
-        if let Some(existing) = self.bases.get(dimension) {
-            return Err(UnitError::DuplicateBase {
-                name: name.into(),
-                existing: existing.name.to_string(),
-                registry: self.name().into(),
-            });
-        }
-        Ok(())
     }
 
     fn validate_scale(&self, name: &str, scale: f64) -> Result<Scale, UnitError> {
@@ -524,12 +592,19 @@ impl UnitRegistry {
 
 // ---- definition (mutation) ----
 impl UnitRegistry {
-    /// Adds a base unit: the reference unit of its dimension, which every other unit of that
-    /// dimension is measured in.
+    /// Adds a base unit: a reference unit of the registry, which other units are measured in.
     ///
-    /// The dimension must be irreducible and must not have a base unit yet. With
-    /// [`BaseDef::prefixed`], the prefixed form (`kilogram`/`kg`) becomes the base and the named
-    /// unit (`gram`/`g`) is registered as its stem.
+    /// Usually the dimension is irreducible and has no base unit yet: `meter` for `length`,
+    /// `radian` for `plane_angle`. It may also be compound, if every factor but one already has
+    /// a base unit and that one appears at power 1 or -1. The new unit then is the reference for
+    /// that factor. In a registry with base units `m` and `s`, a base unit `newton` of `force`
+    /// (`mass·length/time²`) is the reference for mass, whose unit becomes `s²·N/m` (see
+    /// [`base_unit`](Self::base_unit)). Such a unit is defined relative to the base units of its
+    /// other factors: on `ft` instead of `m`, the same definition would give a different unit.
+    /// That is why `meter` cannot be [removed](Self::remove) while `newton` relies on it.
+    ///
+    /// With [`BaseDef::prefixed`], the prefixed form (`kilogram`/`kg`) becomes the base and the
+    /// named unit (`gram`/`g`) is registered as its stem.
     ///
     /// # Errors
     ///
@@ -545,18 +620,20 @@ impl UnitRegistry {
     /// Returns [`UnitError::Dimension`] wrapping
     /// [`DimensionError::CrossRegistry`](inchworm_dimensions::DimensionError::CrossRegistry)
     /// if the dimension comes from another dimension registry.
-    /// Returns [`UnitError::NotIrreducible`] if the dimension is not irreducible
-    /// (i.e., it is a derived dimension or bare dimensionless `1`).
-    /// Returns [`UnitError::DuplicateBase`] if the dimension was already assigned a base unit.
+    /// Returns [`UnitError::InvalidBaseDimension`] if the dimension does not add exactly one
+    /// irreducible dimension without a base unit, at power 1 or -1.
+    /// Returns [`UnitError::DuplicateBase`] if the dimension is irreducible and already has a base
+    /// unit.
     pub fn add_base(&mut self, def: BaseDef) -> Result<DeltaUnit, UnitError> {
         match def.prefix() {
             None => {
                 self.validate_unit(def.name(), def.symbol(), def.aliases())?;
-                self.validate_base_dimension(def.name(), def.dimension())?;
+                let axis = self.validate_base_dimension(def.name(), def.dimension())?;
                 let atom = self.insert_base(
                     def.name(),
                     def.symbol(),
                     def.dimension(),
+                    axis,
                     def.is_prefixable(),
                     def.aliases(),
                 );
@@ -590,7 +667,7 @@ impl UnitRegistry {
                 registry: self.name().into(),
             });
         }
-        self.validate_base_dimension(&name, dimension)?;
+        let axis = self.validate_base_dimension(&name, dimension)?;
         let scale =
             prefix
                 .factor
@@ -599,7 +676,7 @@ impl UnitRegistry {
                     unit: stem_name.to_string(),
                 })?;
 
-        let atom = self.insert_base(&name, &symbol, dimension, false, &[]);
+        let atom = self.insert_base(&name, &symbol, dimension, axis, false, &[]);
         let base = DeltaUnit::from_atom(&atom);
         let expansion = Expansion::new(stem_name, &base, scale)
             .expect("a base atom expands to itself, the reciprocal was validated above");
@@ -718,12 +795,22 @@ impl UnitRegistry {
         Ok(())
     }
 
-    /// The names of the registered units that depend on `atom`, sorted.
+    /// The names of the registered units that depend on `atom`, sorted: units that expand to
+    /// it, point units measured on it, and base units of compound dimensions whose other
+    /// factors include the axis `atom` is the base unit of.
     fn dependents(&self, atom: &UnitAtom) -> Vec<String> {
+        let axis = self
+            .bases
+            .iter()
+            .find(|(_, base)| base.id == atom.id)
+            .map(|(axis, _)| axis);
         let mut names: Vec<String> = self
             .entries
             .values()
-            .filter(|entry| entry.depends_on(atom))
+            .filter(|entry| {
+                entry.depends_on(atom)
+                    || axis.is_some_and(|axis| entry.is_compound_base_over(axis, atom))
+            })
             .map(|entry| entry.name().to_string())
             .collect();
         names.sort_unstable();
@@ -744,6 +831,9 @@ impl UnitRegistry {
     ///
     /// Returns [`UnitError::RemovalBlocked`] if registered units depend on it: derived units
     /// that expand to it, or point units measured on it. `dependents` lists their names, sorted.
+    /// Returns [`UnitError::RemovalBlocked`] if registered units depend on it: derived units
+    /// that expand to it, point units measured on it, or base units of compound dimensions
+    /// that rely on it. `dependents` lists their names, sorted.
     pub fn remove(&mut self, ident: &str) -> Result<Option<Unit>, UnitError> {
         let Some(entry) = self.find_entry(ident) else {
             return Ok(None);
@@ -765,7 +855,7 @@ impl UnitRegistry {
         }
         if let Entry::Delta(atom) = &entry {
             if matches!(atom.kind, AtomKind::Base) {
-                self.bases.remove(&atom.dimension);
+                self.bases.retain(|_, base| base.id != atom.id);
             }
             self.prefixed
                 .get_mut()
@@ -968,6 +1058,34 @@ mod tests {
         }
     }
 
+    /// A registry with base units `m` and `s`, and the dimensions to try compound base units:
+    /// `mass`, which has no base unit, and `force` (`mass * length / time^2`).
+    struct ForceFixture {
+        ureg: UnitRegistry,
+        length: Dimension,
+        mass: Dimension,
+        force: Dimension,
+    }
+
+    fn force_fixture() -> ForceFixture {
+        let mut dims = DimRegistry::new("test-reg");
+        let length = dims.add_base("length", None).unwrap();
+        let mass = dims.add_base("mass", None).unwrap();
+        let time = dims.add_base("time", None).unwrap();
+        let force = dims
+            .add_derived_expr("force", "mass * length / time^2")
+            .unwrap();
+        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
+        ureg.add_base(BaseDef::new("second", "s", &time)).unwrap();
+        ForceFixture {
+            ureg,
+            length,
+            mass,
+            force,
+        }
+    }
+
     mod add_base {
         use super::*;
 
@@ -1103,7 +1221,7 @@ mod tests {
             let actual = ureg
                 .add_base(BaseDef::new("miles_per_hour", "mph", &velocity))
                 .unwrap_err();
-            let expected = UnitError::NotIrreducible {
+            let expected = UnitError::InvalidBaseDimension {
                 name: "miles_per_hour".into(),
                 registry: "test-ureg".into(),
             };
@@ -1143,6 +1261,50 @@ mod tests {
             let expected = UnitError::DuplicateBase {
                 name: "foot".into(),
                 existing: "meter".into(),
+                registry: "test-ureg".into(),
+            };
+            assert!(errors_match(&actual, &expected));
+        }
+
+        #[test]
+        fn accepts_compound_dimension_adding_one_axis() {
+            let ForceFixture {
+                mut ureg, force, ..
+            } = force_fixture();
+            let newton = ureg.add_base(BaseDef::new("newton", "N", &force)).unwrap();
+            assert_eq!(newton.dimension(), &force);
+        }
+
+        #[test]
+        fn rejects_compound_dimension_adding_no_axis() {
+            let ForceFixture {
+                mut ureg, length, ..
+            } = force_fixture();
+            let area = length.pow(Exp::int(2));
+            let actual = ureg
+                .add_base(BaseDef::new("square_meter", "m2", &area))
+                .unwrap_err();
+            let expected = UnitError::InvalidBaseDimension {
+                name: "square_meter".into(),
+                registry: "test-ureg".into(),
+            };
+            assert!(errors_match(&actual, &expected));
+        }
+
+        #[test]
+        fn rejects_axis_at_a_higher_power() {
+            let ForceFixture {
+                mut ureg,
+                length,
+                mass,
+                ..
+            } = force_fixture();
+            let dimension = &length * &mass.pow(Exp::int(2));
+            let actual = ureg
+                .add_base(BaseDef::new("odd", "odd", &dimension))
+                .unwrap_err();
+            let expected = UnitError::InvalidBaseDimension {
+                name: "odd".into(),
                 registry: "test-ureg".into(),
             };
             assert!(errors_match(&actual, &expected));
@@ -1702,6 +1864,24 @@ mod tests {
         }
     }
 
+    mod base_unit {
+        use super::*;
+
+        #[test]
+        fn of_an_axis_added_by_a_compound_base_is_that_base_over_its_other_factors() {
+            let ForceFixture {
+                mut ureg,
+                mass,
+                force,
+                ..
+            } = force_fixture();
+            ureg.add_base(BaseDef::new("newton", "N", &force)).unwrap();
+            let unit = ureg.base_unit(&mass).unwrap();
+            assert_eq!(unit.dimension(), &mass);
+            assert_eq!(unit, crate::test_utils::parse_delta(&ureg, "N s^2 / m"));
+        }
+    }
+
     mod base_units {
         use super::*;
 
@@ -2112,6 +2292,31 @@ mod tests {
                     .keys()
                     .any(|(stem, _)| *stem == joule_id)
             );
+        }
+
+        #[test]
+        fn is_blocked_by_a_compound_base_over_its_axis() {
+            let ForceFixture {
+                mut ureg, force, ..
+            } = force_fixture();
+            ureg.add_base(BaseDef::new("newton", "N", &force)).unwrap();
+            let actual = ureg.remove("m").unwrap_err();
+            let expected = UnitError::RemovalBlocked {
+                name: "meter".into(),
+                dependents: vec!["newton".into()],
+            };
+            assert!(errors_match(&actual, &expected));
+        }
+
+        #[test]
+        fn frees_the_axis_of_a_compound_base() {
+            let ForceFixture {
+                mut ureg, force, ..
+            } = force_fixture();
+            ureg.add_base(BaseDef::new("newton", "N", &force)).unwrap();
+            ureg.remove("N").unwrap();
+            let pound_force = BaseDef::new("pound_force", "lbf", &force);
+            assert!(ureg.add_base(pound_force).is_ok());
         }
     }
 

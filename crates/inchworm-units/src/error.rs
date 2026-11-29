@@ -69,11 +69,12 @@ pub enum UnitError {
     #[error("point unit `{name}` cannot be multiplied, divided, or raised to a power")]
     NotComposable { name: String },
 
-    /// `name` cannot be a base unit: its dimension is not irreducible, i.e., not a
-    /// single base dimension (`length`) or named dimensionless kind (`plane_angle`).
-    /// `velocity`, `area`, and the bare dimensionless `1` are not irreducible.
-    #[error("base unit `{name}` in registry `{registry}` needs an irreducible dimension")]
-    NotIrreducible { name: String, registry: String },
+    /// `name` cannot be a base unit: its dimension does not add exactly one new axis.
+    #[error(
+        "base unit `{name}` in registry `{registry}` must add exactly one irreducible \
+        dimension without a base unit, at power 1 or -1"
+    )]
+    InvalidBaseDimension { name: String, registry: String },
 
     /// `name` cannot be a base unit: `existing` is already the base unit of its
     /// dimension. A registry has at most one base unit per irreducible dimension;

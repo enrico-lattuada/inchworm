@@ -16,7 +16,9 @@ pub struct BaseDef {
 }
 
 impl BaseDef {
-    /// A base unit named `name`/`symbol`, the reference unit of `dimension`; not prefixable.
+    /// A base unit named `name`/`symbol`, the reference unit of `dimension` (irreducible, or
+    /// compound as described in [`UnitRegistry::add_base`](crate::UnitRegistry::add_base));
+    /// not prefixable.
     #[must_use]
     pub fn new(name: &str, symbol: &str, dimension: &Dimension) -> Self {
         Self {

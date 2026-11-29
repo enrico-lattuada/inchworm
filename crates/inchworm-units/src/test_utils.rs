@@ -277,8 +277,8 @@ pub(crate) fn errors_match(actual: &UnitError, expected: &UnitError) -> bool {
                 },
             ) => name == expected_name,
             (
-                UnitError::NotIrreducible { name, registry },
-                UnitError::NotIrreducible {
+                UnitError::InvalidBaseDimension { name, registry },
+                UnitError::InvalidBaseDimension {
                     name: expected_name,
                     registry: expected_registry,
                 },

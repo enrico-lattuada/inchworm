@@ -200,8 +200,19 @@ pub(crate) fn load_registry(src: &str, dims: DimRegistry) -> Result<UnitRegistry
     for (name, prefix) in &file.prefix {
         ureg.add_prefix(name, &prefix.symbol, prefix.factor)?;
     }
-    for (name, base) in &file.base {
-        ureg.add_base(base_def(&ureg, name, base)?)?;
+    // Base units of irreducible dimensions first: a base unit of a compound dimension needs the
+    // base units of its other factors. A compound base can therefore rely only on irreducible
+    // ones, not on another compound base.
+    let defs = file
+        .base
+        .iter()
+        .map(|(name, base)| base_def(&ureg, name, base))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (irreducible, compound): (Vec<_>, Vec<_>) = defs
+        .into_iter()
+        .partition(|def| def.dimension().is_irreducible());
+    for def in irreducible.into_iter().chain(compound) {
+        ureg.add_base(def)?;
     }
     let entries = file
         .derived
@@ -658,6 +669,25 @@ mod tests {
                 name: "degree_Celsius".into(),
             };
             assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        #[test]
+        fn adds_compound_bases_after_the_bases_of_their_factors() {
+            let mut dims = dims();
+            dims.add_derived_expr("force", "mass * length / time^2")
+                .unwrap();
+            // `newton` sorts before `second`, whose base unit it needs.
+            let src = format!(
+                "{HEADER}\n{}\n",
+                r#"
+                [base]
+                meter = { symbol = "m", dimension = "length" }
+                newton = { symbol = "N", dimension = "force" }
+                second = { symbol = "s", dimension = "time" }
+                "#
+            );
+            let ureg = load_registry(&src, dims).unwrap();
+            assert!(ureg.get("N").is_some());
         }
     }
 }
