@@ -40,6 +40,20 @@ yocto = { symbol = "y", factor = 1e-24 }
 ronto = { symbol = "r", factor = 1e-27 }
 quecto = { symbol = "q", factor = 1e-30 }
 
+# ---- binary prefixes (IEC 80000-13:2025), for information units ----
+
+[prefix.binary]
+kibi = { symbol = "Ki", factor = 1024.0 }    # 2^10
+mebi = { symbol = "Mi", factor = 1048576.0 }    # 2^20
+gibi = { symbol = "Gi", factor = 1073741824.0 }    # 2^30
+tebi = { symbol = "Ti", factor = 1099511627776.0 }    # 2^40
+pebi = { symbol = "Pi", factor = 1125899906842624.0 }    # 2^50
+exbi = { symbol = "Ei", factor = 1152921504606846976.0 }    # 2^60
+zebi = { symbol = "Zi", factor = 1180591620717411303424.0 }    # 2^70
+yobi = { symbol = "Yi", factor = 1208925819614629174706176.0 }    # 2^80
+robi = { symbol = "Ri", factor = 1237940039285380274899124224.0 }    # 2^90
+quebi = { symbol = "Qi", factor = 1267650600228229401496703205376.0 }    # 2^100
+
 [prefix_union]
 si = ["si_multiple", "si_submultiple"]
 
@@ -55,6 +69,9 @@ mole = { symbol = "mol", dimension = "amount_of_substance", prefixes = ["si"] }
 candela = { symbol = "cd", dimension = "luminous_intensity", prefixes = ["si"] }
 radian = { symbol = "rad", dimension = "plane_angle", prefixes = ["si"] }
 steradian = { symbol = "sr", dimension = "solid_angle", prefixes = ["si"] }
+# Information units take SI multiples (kB = 1000 B) and binary ones (KiB = 1024 B), but no
+# submultiples, which keeps `dB` free for the decibel.
+bit = { symbol = "bit", dimension = "information", prefixes = ["si_multiple", "binary"] }
 # Base units of compound dimensions: each adds the axis of one kind from the dimensions file,
 # so Sv is not interchangeable with Gy (J/kg), nor Bq with Hz (1/s).
 sievert = { symbol = "Sv", dimension = "equivalent_dose", prefixes = ["si"] }
@@ -82,6 +99,9 @@ lumen = { symbol = "lm", definition = "cd sr", prefixes = ["si"] }
 lux = { symbol = "lx", definition = "lm / m^2", prefixes = ["si"] }
 katal = { symbol = "kat", definition = "mol / s", prefixes = ["si"] }
 gray = { symbol = "Gy", definition = "J / kg", prefixes = ["si"] }
+
+# ---- information (IEC 80000-13) ----
+byte = { symbol = "B", definition = "8 bit", prefixes = ["si_multiple", "binary"] }
 
 # ---- radioactivity ----
 disintegration = { symbol = "disintegration", definition = "Bq s" }

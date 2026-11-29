@@ -15,6 +15,9 @@ electric_current = { symbol = "I" }
 temperature = { symbol = "Θ" }
 amount_of_substance = { symbol = "N" }
 luminous_intensity = { symbol = "J" }
+# Not an ISQ base quantity: IEC 80000-13 treats information as dimensionless, but a base
+# dimension keeps bits apart from pure numbers without a policy.
+information = {}
 
 # ---- angles: named derived dimensions with dimensionless signature ----
 # Auto-classified as irreducible dimensionless kinds: they are NEVER

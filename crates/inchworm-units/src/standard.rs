@@ -210,4 +210,44 @@ mod tests {
             assert!(ureg.get(canonical).is_some(), "{canonical}");
         }
     }
+
+    #[test]
+    fn information_units_take_si_and_binary_multiples() {
+        let ureg = UnitRegistry::standard();
+        for (from, to, expected) in [
+            ("B", "bit", 8.0),
+            ("kB", "B", 1e3),
+            ("KiB", "B", 1024.0),
+            ("MiB", "KiB", 1024.0),
+            ("Gibit", "bit", 1073741824.0),
+            ("QiB", "B", 2f64.powi(100)),
+        ] {
+            assert_close(factor(&ureg, from, to), expected);
+        }
+    }
+
+    #[test]
+    fn information_units_refuse_submultiples() {
+        let ureg = UnitRegistry::standard();
+        // `dB` stays free for the decibel: it is not a decibyte.
+        for (refused, prefix) in [("mB", "milli"), ("dB", "deci"), ("μbit", "micro")] {
+            let actual = ureg.parse(refused).unwrap_err();
+            assert!(
+                matches!(&actual, UnitError::PrefixNotAccepted { prefix: p, .. } if p == prefix),
+                "{refused}: {actual:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_units_refuse_binary_prefixes() {
+        let ureg = UnitRegistry::standard();
+        for refused in ["Kim", "Mis", "GiJ"] {
+            let actual = ureg.parse(refused).unwrap_err();
+            assert!(
+                matches!(&actual, UnitError::PrefixNotAccepted { family, .. } if family == "binary"),
+                "{refused}: {actual:?}"
+            );
+        }
+    }
 }
