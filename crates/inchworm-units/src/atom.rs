@@ -74,8 +74,8 @@ pub(crate) struct AtomData {
     pub symbol: Box<str>,
     /// Unit dimension.
     pub dimension: Dimension,
-    /// Whether this unit is prefixable.
-    pub prefixable: bool,
+    /// The prefix families this unit takes; empty if it takes no prefixes.
+    pub prefix_families: Box<[Box<str>]>,
     /// Whether this is a base unit or a derived one.
     pub kind: AtomKind,
     /// Other identifiers that resolve to this unit; never displayed.

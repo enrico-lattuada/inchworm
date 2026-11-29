@@ -16,9 +16,12 @@ pub(crate) struct UnitFile {
     pub schema: u32,
     /// The `[registry]` table.
     pub registry: RegistryMeta,
-    /// `[prefix]` entries.
+    /// `[prefix.<family>]` entries.
     #[serde(default)]
-    pub prefix: BTreeMap<String, PrefixEntry>,
+    pub prefix: BTreeMap<String, BTreeMap<String, PrefixEntry>>,
+    /// [`prefix_union`] entries.
+    #[serde(default)]
+    pub prefix_union: BTreeMap<String, Vec<String>>,
     /// `[base]` entries.
     #[serde(default)]
     pub base: BTreeMap<String, BaseEntry>,
@@ -50,7 +53,7 @@ pub(crate) struct BaseEntry {
     pub symbol: String,
     pub dimension: String,
     #[serde(default)]
-    pub prefixable: bool,
+    pub prefixes: Vec<String>,
     #[serde(default)]
     pub prefix: Option<String>,
     #[serde(default)]
@@ -63,7 +66,7 @@ pub(crate) struct DerivedEntry {
     pub symbol: String,
     pub definition: String,
     #[serde(default)]
-    pub prefixable: bool,
+    pub prefixes: Vec<String>,
     #[serde(default)]
     pub aliases: Vec<String>,
 }
@@ -91,14 +94,52 @@ fn parse_file(src: &str) -> Result<UnitFile, UnitError> {
     Ok(file)
 }
 
-fn base_def(registry: &UnitRegistry, name: &str, entry: &BaseEntry) -> Result<BaseDef, UnitError> {
+/// The prefix families `list` names, each named union replaced by its families.
+fn expand_families<'a>(
+    list: &'a [String],
+    unions: &'a BTreeMap<String, Vec<String>>,
+) -> Vec<&'a str> {
+    list.iter()
+        .flat_map(|item| match unions.get(item) {
+            Some(families) => families.iter().map(String::as_str).collect(),
+            None => vec![item.as_str()],
+        })
+        .collect()
+}
+
+/// Checks that no union shares a name with a family and that every union lists only families.
+fn validate_unions(file: &UnitFile, registry: &str) -> Result<(), UnitError> {
+    for (union, families) in &file.prefix_union {
+        if file.prefix.contains_key(union) {
+            return Err(UnitError::DuplicateName {
+                name: union.clone(),
+                registry: registry.into(),
+            });
+        }
+        if let Some(family) = families.iter().find(|f| !file.prefix.contains_key(*f)) {
+            return Err(UnitError::UnknownPrefixFamily {
+                family: family.clone(),
+                registry: registry.into(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn base_def(
+    registry: &UnitRegistry,
+    name: &str,
+    entry: &BaseEntry,
+    unions: &BTreeMap<String, Vec<String>>,
+) -> Result<BaseDef, UnitError> {
     let Some(dimension) = registry.dims().get(&entry.dimension) else {
         return Err(UnitError::Dimension(DimensionError::UnknownDimension {
             name: entry.dimension.clone(),
             registry: registry.dims().name().into(),
         }));
     };
-    let def = BaseDef::new(name, &entry.symbol, &dimension).prefixable(entry.prefixable);
+    let def = BaseDef::new(name, &entry.symbol, &dimension)
+        .prefixes(&expand_families(&entry.prefixes, unions));
     let def = match entry.prefix.as_deref() {
         Some(prefix) => def.prefixed(prefix),
         None => def,
@@ -110,9 +151,13 @@ fn base_def(registry: &UnitRegistry, name: &str, entry: &BaseEntry) -> Result<Ba
     Ok(def)
 }
 
-fn derived_def(name: &str, entry: &DerivedEntry) -> DerivedDef {
-    let def =
-        DerivedDef::from_expr(name, &entry.symbol, &entry.definition).prefixable(entry.prefixable);
+fn derived_def(
+    name: &str,
+    entry: &DerivedEntry,
+    unions: &BTreeMap<String, Vec<String>>,
+) -> DerivedDef {
+    let def = DerivedDef::from_expr(name, &entry.symbol, &entry.definition)
+        .prefixes(&expand_families(&entry.prefixes, unions));
     entry
         .aliases
         .iter()
@@ -197,16 +242,19 @@ fn dependency<'a>(
 pub(crate) fn load_registry(src: &str, dims: DimRegistry) -> Result<UnitRegistry, UnitError> {
     let file = parse_file(src)?;
     let mut ureg = UnitRegistry::new_with_meta(&file.registry.name, &file.registry.version, dims);
-    for (name, prefix) in &file.prefix {
-        ureg.add_prefix(name, &prefix.symbol, prefix.factor)?;
+    for (family, prefixes) in &file.prefix {
+        for (name, prefix) in prefixes {
+            ureg.add_prefix(name, &prefix.symbol, prefix.factor, family)?;
+        }
     }
+    validate_unions(&file, ureg.name())?;
     // Base units of irreducible dimensions first: a base unit of a compound dimension needs the
     // base units of its other factors. A compound base can therefore rely only on irreducible
     // ones, not on another compound base.
     let defs = file
         .base
         .iter()
-        .map(|(name, base)| base_def(&ureg, name, base))
+        .map(|(name, base)| base_def(&ureg, name, base, &file.prefix_union))
         .collect::<Result<Vec<_>, _>>()?;
     let (irreducible, compound): (Vec<_>, Vec<_>) = defs
         .into_iter()
@@ -246,7 +294,8 @@ pub(crate) fn load_registry(src: &str, dims: DimRegistry) -> Result<UnitRegistry
     }
     let prefixes: HashSet<String> = file
         .prefix
-        .iter()
+        .values()
+        .flatten()
         .flat_map(|(name, prefix)| [name.as_str(), prefix.symbol.as_str()])
         .map(|ident| lookup_key(ident).into_owned())
         .collect();
@@ -265,7 +314,7 @@ pub(crate) fn load_registry(src: &str, dims: DimRegistry) -> Result<UnitRegistry
     for name in order {
         match pending[name.as_str()] {
             Pending::Derived(entry) => {
-                ureg.add_derived(derived_def(&name, entry))?;
+                ureg.add_derived(derived_def(&name, entry, &file.prefix_union))?;
             }
             Pending::Point(entry) => {
                 ureg.add_point(point_def(&ureg, &name, entry)?)?;
@@ -293,11 +342,11 @@ mod tests {
         fn parses_keyed_sections() {
             let src = format!(
                 r#"{HEADER}
-                [prefix]
+                [prefix.si]
                 kilo = {{ symbol = "k", factor = 1e3 }}
 
                 [base]
-                gram = {{ symbol = "g", dimension = "mass", prefixable = true, prefix = "kilo", aliases = ["gramme"] }}
+                gram = {{ symbol = "g", dimension = "mass", prefixes = ["si"], prefix = "kilo", aliases = ["gramme"] }}
 
                 [derived]
                 hour = {{ symbol = "h", definition = "3600 s", aliases = ["hr"] }}
@@ -310,14 +359,14 @@ mod tests {
             assert_eq!(file.registry.name, "test-ureg");
             assert_eq!(file.registry.version, "0.1.0");
 
-            let kilo = &file.prefix["kilo"];
+            let kilo = &file.prefix["si"]["kilo"];
             assert_eq!(kilo.symbol, "k");
             assert_eq!(kilo.factor, 1e3);
 
             let gram = &file.base["gram"];
             assert_eq!(gram.symbol, "g");
             assert_eq!(gram.dimension, "mass");
-            assert!(gram.prefixable);
+            assert_eq!(gram.prefixes, ["si"]);
             assert_eq!(gram.prefix.as_deref(), Some("kilo"));
             assert_eq!(gram.aliases, ["gramme"]);
 
@@ -349,11 +398,11 @@ mod tests {
             );
             let file = parse_file(&src).unwrap();
             let meter = &file.base["meter"];
-            assert!(!meter.prefixable);
+            assert!(meter.prefixes.is_empty());
             assert!(meter.prefix.is_none());
             assert!(meter.aliases.is_empty());
             let hour = &file.derived["hour"];
-            assert!(!hour.prefixable);
+            assert!(hour.prefixes.is_empty());
             assert!(hour.aliases.is_empty());
             assert!(file.point["degree_Celsius"].aliases.is_empty());
         }
@@ -466,17 +515,17 @@ mod tests {
         fn build_registry_from_file() {
             let ureg = load(
                 r#"
-                [prefix]
+                [prefix.si]
                 kilo = { symbol = "k", factor = 1e3 }
 
                 [base]
-                meter = { symbol = "m", dimension = "length", prefixable = true, aliases = ["metre"] }
-                gram = { symbol = "g", dimension = "mass", prefixable = true, prefix = "kilo" }
-                second = { symbol = "s", dimension = "time", prefixable = true }
+                meter = { symbol = "m", dimension = "length", prefixes = ["si"], aliases = ["metre"] }
+                gram = { symbol = "g", dimension = "mass", prefixes = ["si"], prefix = "kilo" }
+                second = { symbol = "s", dimension = "time", prefixes = ["si"] }
                 kelvin = { symbol = "K", dimension = "temperature" }
 
                 [derived]
-                joule = { symbol = "J", definition = "kg m^2 / s^2", prefixable = true }
+                joule = { symbol = "J", definition = "kg m^2 / s^2", prefixes = ["si"] }
 
                 [point]
                 degree_Celsius = { symbol = "degC", delta = "K", offset = 273.15 }
@@ -515,12 +564,12 @@ mod tests {
             // Before `minute` exists, `min` would resolve as milli-inch: `hour` must wait for it.
             let ureg = load(
                 r#"
-                [prefix]
+                [prefix.si]
                 milli = { symbol = "m", factor = 1e-3 }
 
                 [base]
                 second = { symbol = "s", dimension = "time" }
-                inch = { symbol = "in", dimension = "length", prefixable = true }
+                inch = { symbol = "in", dimension = "length", prefixes = ["si"] }
 
                 [derived]
                 hour = { symbol = "h", definition = "60 min" }
@@ -536,7 +585,7 @@ mod tests {
             // `big` sorts before `foo`, and refers to it through a prefix.
             let ureg = load(
                 r#"
-                [prefix]
+                [prefix.si]
                 kilo = { symbol = "k", factor = 1e3 }
 
                 [base]
@@ -544,7 +593,7 @@ mod tests {
 
                 [derived]
                 big = { symbol = "big", definition = "2 kfoo" }
-                foo = { symbol = "foo", definition = "3 m", prefixable = true }
+                foo = { symbol = "foo", definition = "3 m", prefixes = ["si"] }
                 "#,
             )
             .unwrap();
@@ -688,6 +737,65 @@ mod tests {
             );
             let ureg = load_registry(&src, dims).unwrap();
             assert!(ureg.get("N").is_some());
+        }
+
+        #[test]
+        fn expands_a_named_union_of_prefix_families() {
+            let ureg = load(
+                r#"
+                [prefix.multiple]
+                kilo = { symbol = "k", factor = 1e3 }
+                [prefix.submultiple]
+                milli = { symbol = "m", factor = 1e-3 }
+                [prefix_union]
+                both = ["multiple", "submultiple"]
+                [base]
+                meter = { symbol = "m", dimension = "length", prefixes = ["both"] }
+                second = { symbol = "s", dimension = "time", prefixes = ["multiple"] }
+                "#,
+            )
+            .unwrap();
+            assert_expands_to(&ureg, "km", 1e3, "m");
+            assert_expands_to(&ureg, "mm", 1e-3, "m");
+            assert_expands_to(&ureg, "ks", 1e3, "s");
+            let actual = ureg.parse("ms").unwrap_err();
+            let expected = UnitError::PrefixNotAccepted {
+                prefix: "milli".into(),
+                family: "submultiple".into(),
+                unit: "second".into(),
+                registry: "test-ureg".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        #[test]
+        fn rejects_union_named_like_a_family() {
+            let actual = load_err(
+                r#"
+                [prefix.multiple]
+                kilo = { symbol = "k", factor = 1e3 }
+                [prefix_union]
+                multiple = ["multiple"]
+                "#,
+            );
+            assert!(errors_match(&actual, &duplicate("multiple")), "{actual:?}");
+        }
+
+        #[test]
+        fn rejects_union_of_unknown_family() {
+            let actual = load_err(
+                r#"
+                [prefix.multiple]
+                kilo = { symbol = "k", factor = 1e3 }
+                [prefix_union]
+                all = ["multiple", "binary"]
+                "#,
+            );
+            let expected = UnitError::UnknownPrefixFamily {
+                family: "binary".into(),
+                registry: "test-ureg".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
         }
     }
 }

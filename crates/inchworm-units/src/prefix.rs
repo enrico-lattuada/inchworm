@@ -10,4 +10,6 @@ pub(crate) struct Prefix {
     pub symbol: Box<str>,
     /// Multiplicative factor, e.g. `1e3`.
     pub factor: Scale,
+    /// The family the prefix belongs to; units list the families they take.
+    pub family: Box<str>,
 }

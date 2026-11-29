@@ -146,8 +146,8 @@ type PrefixedCache = HashMap<(UnitId, Box<str>), UnitAtom>;
 /// let mut dims = DimRegistry::new("lengths");
 /// let length = dims.add_base("length", Some("L")).unwrap();
 /// let mut units = UnitRegistry::new("si", dims);
-/// units.add_prefix("micro", "\u{3BC}", 1e-6).unwrap(); // Greek mu
-/// units.add_base(BaseDef::new("meter", "m", &length).prefixable(true)).unwrap();
+/// units.add_prefix("micro", "\u{3BC}", 1e-6, "si").unwrap(); // Greek mu
+/// units.add_base(BaseDef::new("meter", "m", &length).prefixes(&["si"])).unwrap();
 ///
 /// // The micro sign finds the same unit as the Greek mu.
 /// assert_eq!(units.get("\u{B5}m"), units.get("\u{3BC}m"));
@@ -163,10 +163,10 @@ type PrefixedCache = HashMap<(UnitId, Box<str>), UnitAtom>;
 /// let length = dims.add_base("length", Some("L")).unwrap();
 /// let mass = dims.add_base("mass", Some("M")).unwrap();
 /// let mut units = UnitRegistry::new("mks", dims);
-/// units.add_prefix("kilo", "k", 1e3).unwrap();
+/// units.add_prefix("kilo", "k", 1e3, "si").unwrap();
 ///
-/// let m = units.add_base(BaseDef::new("meter", "m", &length).prefixable(true)).unwrap();
-/// let kg = units.add_base(BaseDef::new("gram", "g", &mass).prefixable(true).prefixed("kilo")).unwrap();
+/// let m = units.add_base(BaseDef::new("meter", "m", &length).prefixes(&["si"])).unwrap();
+/// let kg = units.add_base(BaseDef::new("gram", "g", &mass).prefixes(&["si"]).prefixed("kilo")).unwrap();
 /// let km = units.add_derived(DerivedDef::new("kilometer", "km", &m).scale(1e3)).unwrap();
 ///
 /// assert_eq!(units.base_units().count(), 2); // kg and m
@@ -384,7 +384,7 @@ impl UnitRegistry {
         symbol: &str,
         dimension: &Dimension,
         axis: Dimension,
-        prefixable: bool,
+        prefix_families: &[Box<str>],
         aliases: &[Box<str>],
     ) -> UnitAtom {
         let data = AtomData {
@@ -393,7 +393,7 @@ impl UnitRegistry {
             name: name.into(),
             symbol: symbol.into(),
             dimension: dimension.clone(),
-            prefixable,
+            prefix_families: prefix_families.into(),
             kind: AtomKind::Base,
             aliases: aliases.into(),
         };
@@ -410,7 +410,7 @@ impl UnitRegistry {
         name: &str,
         symbol: &str,
         expansion: Expansion,
-        prefixable: bool,
+        prefix_families: &[Box<str>],
         aliases: &[Box<str>],
     ) -> UnitAtom {
         let data = AtomData {
@@ -419,7 +419,7 @@ impl UnitRegistry {
             name: name.into(),
             symbol: symbol.into(),
             dimension: expansion.base().dimension().clone(),
-            prefixable,
+            prefix_families: prefix_families.into(),
             kind: AtomKind::Derived(Box::new(expansion)),
             aliases: aliases.into(),
         };
@@ -588,6 +588,21 @@ impl UnitRegistry {
             Ok(())
         }
     }
+
+    /// Checks that every family in `families` has at least one registered prefix, so a
+    /// misspelt family is caught when the unit is added.
+    fn validate_prefix_families(&self, families: &[Box<str>]) -> Result<(), UnitError> {
+        match families
+            .iter()
+            .find(|family| !self.prefixes.values().any(|p| &p.family == *family))
+        {
+            Some(family) => Err(UnitError::UnknownPrefixFamily {
+                family: family.to_string(),
+                registry: self.name().into(),
+            }),
+            None => Ok(()),
+        }
+    }
 }
 
 // ---- definition (mutation) ----
@@ -604,7 +619,10 @@ impl UnitRegistry {
     /// That is why `meter` cannot be [removed](Self::remove) while `newton` relies on it.
     ///
     /// With [`BaseDef::prefixed`], the prefixed form (`kilogram`/`kg`) becomes the base and the
-    /// named unit (`gram`/`g`) is registered as its stem.
+    /// named unit (`gram`/`g`) is registered as its stem; the stem must list the family of that
+    /// prefix in [`BaseDef::prefixes`].
+    ///
+    /// Prefixes must be added before the units that take their families.
     ///
     /// # Errors
     ///
@@ -615,6 +633,10 @@ impl UnitRegistry {
     /// name; if an alias repeats the name, symbol, or another alias; or if an alias of a
     /// prefixed base's stem is the base's name or symbol.
     /// Returns [`UnitError::UnknownPrefix`] if a prefixed base's prefix is not in the registry.
+    /// Returns [`UnitError::UnknownPrefixFamily`] if a family in [`BaseDef::prefixes`] has no
+    /// registered prefix.
+    /// Returns [`UnitError::PrefixNotAccepted`] if a prefixed base's prefix belongs to a family
+    /// the unit does not take.
     /// Returns [`UnitError::ScaleOutOfRange`] if a prefixed base's stem scale (the reciprocal of
     /// the prefix factor) overflows or underflows.
     /// Returns [`UnitError::Dimension`] wrapping
@@ -628,13 +650,14 @@ impl UnitRegistry {
         match def.prefix() {
             None => {
                 self.validate_unit(def.name(), def.symbol(), def.aliases())?;
+                self.validate_prefix_families(def.prefix_families())?;
                 let axis = self.validate_base_dimension(def.name(), def.dimension())?;
                 let atom = self.insert_base(
                     def.name(),
                     def.symbol(),
                     def.dimension(),
                     axis,
-                    def.is_prefixable(),
+                    def.prefix_families(),
                     def.aliases(),
                 );
                 let unit = DeltaUnit::from_atom(&atom);
@@ -656,6 +679,15 @@ impl UnitRegistry {
         // Validate everything first, so an error leaves the registry unchanged.
         self.validate_unit(&name, &symbol, &[])?;
         self.validate_unit(stem_name, stem_symbol, def.aliases())?;
+        self.validate_prefix_families(def.prefix_families())?;
+        if !def.prefix_families().contains(&prefix.family) {
+            return Err(UnitError::PrefixNotAccepted {
+                prefix: prefix.name.into(),
+                family: prefix.family.into(),
+                unit: stem_name.into(),
+                registry: self.name().into(),
+            });
+        }
         let base_keys = [lookup_key(&name), lookup_key(&symbol)];
         if let Some(alias) = def
             .aliases()
@@ -676,7 +708,7 @@ impl UnitRegistry {
                     unit: stem_name.to_string(),
                 })?;
 
-        let atom = self.insert_base(&name, &symbol, dimension, axis, false, &[]);
+        let atom = self.insert_base(&name, &symbol, dimension, axis, &[], &[]);
         let base = DeltaUnit::from_atom(&atom);
         let expansion = Expansion::new(stem_name, &base, scale)
             .expect("a base atom expands to itself, the reciprocal was validated above");
@@ -684,7 +716,7 @@ impl UnitRegistry {
             stem_name,
             stem_symbol,
             expansion,
-            def.is_prefixable(),
+            def.prefix_families(),
             def.aliases(),
         );
         self.prefixed
@@ -700,6 +732,8 @@ impl UnitRegistry {
     /// A definition built with [`DerivedDef::from_expr`] is parsed here, against this registry;
     /// its numbers are factors (`3600 s`, `1/12 ft`), multiplied into the scale.
     ///
+    /// Prefixes must be added before the units that take their families.
+    ///
     /// # Errors
     ///
     /// Returns [`UnitError::InvalidName`] if the name, symbol, or an alias is not an identifier.
@@ -708,7 +742,12 @@ impl UnitRegistry {
     /// the name, symbol, or another alias.
     /// Returns [`UnitError::Parse`] if the definition's expression cannot be parsed.
     /// Returns [`UnitError::UnknownUnit`] if the expression names a unit unknown to the registry.
-    /// Returns [`UnitError::NotPrefixable`] if the expression puts a prefix on a non-prefixable unit.
+    /// Returns [`UnitError::NotPrefixable`] if the expression puts a prefix on a unit that takes
+    /// none.
+    /// Returns [`UnitError::PrefixNotAccepted`] if the expression puts a prefix on a unit that
+    /// does not take its family (`mB` when bytes take no submultiples).
+    /// Returns [`UnitError::UnknownPrefixFamily`] if a family in [`DerivedDef::prefixes`] has no
+    /// registered prefix.
     /// Returns [`UnitError::NotComposable`] if the expression is or contains a point unit.
     /// Returns [`UnitError::CrossRegistry`] if the definition comes from another unit registry.
     /// Returns [`UnitError::InvalidScale`] if the scale, times the expression's numeric factor,
@@ -720,6 +759,7 @@ impl UnitRegistry {
     /// if expanding the definition to base units overflows an exponent.
     pub fn add_derived(&mut self, def: DerivedDef) -> Result<DeltaUnit, UnitError> {
         self.validate_unit(def.name(), def.symbol(), def.aliases())?;
+        self.validate_prefix_families(def.prefix_families())?;
         let (factor, delta) = match def.definition() {
             Definition::Unit(u) => (1.0, u.clone()),
             Definition::Expr(expr) => match self.parse_definition(expr)?.into_parts() {
@@ -738,7 +778,7 @@ impl UnitRegistry {
             def.name(),
             def.symbol(),
             expansion,
-            def.is_prefixable(),
+            def.prefix_families(),
             def.aliases(),
         );
         let derived = DeltaUnit::from_atom(&atom);
@@ -776,17 +816,25 @@ impl UnitRegistry {
     ///
     /// # Errors
     ///
-    /// Returns [`UnitError::InvalidName`] if `name` or `symbol` is not an identifier.
+    /// Returns [`UnitError::InvalidName`] if `name`, `symbol`, or `family` is not an identifier.
     /// Returns [`UnitError::DuplicateName`] if `name` is already a prefix name or symbol or a
     /// unit name, symbol, or alias, or `symbol` is already a prefix name or symbol.
     /// Returns [`UnitError::InvalidScale`] if `factor` is not positive, finite, and normal.
-    pub fn add_prefix(&mut self, name: &str, symbol: &str, factor: f64) -> Result<(), UnitError> {
+    pub fn add_prefix(
+        &mut self,
+        name: &str,
+        symbol: &str,
+        factor: f64,
+        family: &str,
+    ) -> Result<(), UnitError> {
         self.validate_prefix(name, symbol)?;
         let scale = self.validate_scale(name, factor)?;
+        validate_ident(family)?;
         let prefix = Prefix {
             name: name.into(),
             symbol: symbol.into(),
             factor: scale,
+            family: family.into(),
         };
         let key = lookup_key(name);
         self.prefixes.insert(key.as_ref().into(), prefix);
@@ -898,7 +946,7 @@ impl UnitRegistry {
                     name: atom_name.into(),
                     symbol: format!("{}{}", prefix.symbol, stem.symbol).into(),
                     dimension: stem.dimension.clone(),
-                    prefixable: false,
+                    prefix_families: Box::default(),
                     kind: AtomKind::Derived(Box::new(expansion)),
                     aliases: Box::default(),
                 };
@@ -918,7 +966,10 @@ impl UnitRegistry {
     ///
     /// Returns [`UnitError::UnknownUnit`] if `expr` contains a unit unknown to the registry.
     /// Returns [`UnitError::Parse`] if `expr` cannot be correctly parsed.
-    /// Returns [`UnitError::NotPrefixable`] if prefixes are added to non-prefixable units in `expr`.
+    /// Returns [`UnitError::NotPrefixable`] if the expression puts a prefix on a unit that takes
+    /// none.
+    /// Returns [`UnitError::PrefixNotAccepted`] if the expression puts a prefix on a unit that
+    /// does not take its family (`mB` when bytes take no submultiples).
     /// Returns [`UnitError::ScaleOutOfRange`] if the `expr`'s scale overflows or underflows.
     pub fn parse(&self, expr: &str) -> Result<Unit, UnitError> {
         parse_unit_expr(expr, &|name| self.resolve_ident(name))
@@ -930,38 +981,43 @@ impl UnitRegistry {
     }
 
     /// Resolves one identifier: an exact name or symbol first, then a prefix
-    /// followed by a prefixable stem (`km` = `k` + `m`), longest prefix first.
+    /// followed by a stem that takes the prefix's family (`km` = `k` + `m`), longest prefix first.
     fn resolve_ident(&self, ident: &str) -> Result<Unit, UnitError> {
         if let Some(entry) = self.find_entry(ident) {
             return Ok(entry.to_unit());
         }
-        let mut not_prefixable = None;
+        let mut refusal = None;
         for (split, _) in ident.char_indices().rev().filter(|&(split, _)| split > 0) {
             let (prefix, stem) = ident.split_at(split);
             let Ok(prefix) = self.find_prefix(prefix) else {
                 continue;
             };
             match self.find_entry(stem) {
-                Some(Entry::Delta(stem)) if stem.prefixable => {
+                Some(Entry::Delta(stem)) if stem.prefix_families.contains(&prefix.family) => {
                     let atom = self.prefixed_atom(prefix, stem)?;
                     return Ok(Unit::Delta(DeltaUnit::from_atom(&atom)));
                 }
+                Some(Entry::Delta(stem)) if !stem.prefix_families.is_empty() => {
+                    refusal.get_or_insert_with(|| UnitError::PrefixNotAccepted {
+                        prefix: prefix.name.clone().into(),
+                        family: prefix.family.clone().into(),
+                        unit: stem.name.clone().into(),
+                        registry: self.name().into(),
+                    });
+                }
                 Some(entry) => {
-                    not_prefixable.get_or_insert(entry.name());
+                    refusal.get_or_insert_with(|| UnitError::NotPrefixable {
+                        name: entry.name().into(),
+                        registry: self.name().into(),
+                    });
                 }
                 None => {}
             }
         }
-        match not_prefixable {
-            None => Err(UnitError::UnknownUnit {
-                name: ident.into(),
-                registry: self.name().into(),
-            }),
-            Some(name) => Err(UnitError::NotPrefixable {
-                name: name.into(),
-                registry: self.name().into(),
-            }),
-        }
+        Err(refusal.unwrap_or_else(|| UnitError::UnknownUnit {
+            name: ident.into(),
+            registry: self.name().into(),
+        }))
     }
 }
 
@@ -986,7 +1042,7 @@ mod tests {
         fn rejects_invalid_factor() {
             let mut ureg = UnitRegistry::new("test-ureg", DimRegistry::new("test-reg"));
             for factor in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MIN_POSITIVE / 2.0] {
-                let actual = ureg.add_prefix("x", "x", factor).unwrap_err();
+                let actual = ureg.add_prefix("x", "x", factor, "si").unwrap_err();
                 let expected = UnitError::InvalidScale {
                     name: "x".into(),
                     registry: "test-ureg".into(),
@@ -999,8 +1055,8 @@ mod tests {
         #[test]
         fn rejects_duplicate_name() {
             let mut ureg = UnitRegistry::new("test-ureg", DimRegistry::new("test-reg"));
-            ureg.add_prefix("kilo", "k", 1e3).unwrap();
-            let actual = ureg.add_prefix("kilo", "K", 1e3).unwrap_err();
+            ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
+            let actual = ureg.add_prefix("kilo", "K", 1e3, "si").unwrap_err();
             let expected = UnitError::DuplicateName {
                 name: "kilo".into(),
                 registry: "test-ureg".into(),
@@ -1011,8 +1067,8 @@ mod tests {
         #[test]
         fn rejects_duplicate_symbol() {
             let mut ureg = UnitRegistry::new("test-ureg", DimRegistry::new("test-reg"));
-            ureg.add_prefix("kilo", "k", 1e3).unwrap();
-            let actual = ureg.add_prefix("kilo2", "k", 1e3).unwrap_err();
+            ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
+            let actual = ureg.add_prefix("kilo2", "k", 1e3, "si").unwrap_err();
             let expected = UnitError::DuplicateName {
                 name: "k".into(),
                 registry: "test-ureg".into(),
@@ -1023,8 +1079,8 @@ mod tests {
         #[test]
         fn rejects_look_alike_duplicate_symbol() {
             let mut ureg = UnitRegistry::new("test-ureg", DimRegistry::new("test-reg"));
-            ureg.add_prefix("micro", "\u{B5}", 1e-6).unwrap();
-            let actual = ureg.add_prefix("mu", "\u{3BC}", 1e-6).unwrap_err();
+            ureg.add_prefix("micro", "\u{B5}", 1e-6, "si").unwrap();
+            let actual = ureg.add_prefix("mu", "\u{3BC}", 1e-6, "si").unwrap_err();
             let expected = UnitError::DuplicateName {
                 name: "\u{3BC}".into(),
                 registry: "test-ureg".into(),
@@ -1037,9 +1093,8 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let length = dims.add_base("length", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_base(BaseDef::new("meter", "m", &length).prefixable(true))
-                .unwrap();
-            let actual = ureg.add_prefix("meter", "mt", 2.0).unwrap_err();
+            ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
+            let actual = ureg.add_prefix("meter", "mt", 2.0, "si").unwrap_err();
             let expected = UnitError::DuplicateName {
                 name: "meter".into(),
                 registry: "test-ureg".into(),
@@ -1052,9 +1107,8 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let length = dims.add_base("length", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_base(BaseDef::new("meter", "m", &length).prefixable(true))
-                .unwrap();
-            assert!(ureg.add_prefix("milli", "m", 1e-3).is_ok());
+            ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
+            assert!(ureg.add_prefix("milli", "m", 1e-3, "si").is_ok());
         }
     }
 
@@ -1094,9 +1148,7 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let length = dims.add_base("length", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            let meter = ureg
-                .add_base(BaseDef::new("meter", "m", &length).prefixable(true))
-                .unwrap();
+            let meter = ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
             assert_eq!(meter.dimension(), &length);
         }
 
@@ -1105,10 +1157,9 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let length = dims.add_base("length", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_base(BaseDef::new("meter", "m", &length).prefixable(true))
-                .unwrap();
+            ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
             let actual = ureg
-                .add_base(BaseDef::new("meter", "M", &length).prefixable(true))
+                .add_base(BaseDef::new("meter", "M", &length))
                 .unwrap_err();
             let expected = UnitError::DuplicateName {
                 name: "meter".into(),
@@ -1122,9 +1173,9 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let length = dims.add_base("length", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_prefix("kilo", "k", 1e3).unwrap();
+            ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
             let actual = ureg
-                .add_base(BaseDef::new("kilo", "kl", &length).prefixable(true))
+                .add_base(BaseDef::new("kilo", "kl", &length))
                 .unwrap_err();
             let expected = UnitError::DuplicateName {
                 name: "kilo".into(),
@@ -1138,10 +1189,9 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let length = dims.add_base("length", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_base(BaseDef::new("meter", "m", &length).prefixable(true))
-                .unwrap();
+            ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
             let actual = ureg
-                .add_base(BaseDef::new("distance", "m", &length).prefixable(true))
+                .add_base(BaseDef::new("distance", "m", &length))
                 .unwrap_err();
             let expected = UnitError::DuplicateName {
                 name: "m".into(),
@@ -1155,10 +1205,10 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let resistance = dims.add_base("resistance", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_base(BaseDef::new("ohm", "\u{3A9}", &resistance).prefixable(true))
+            ureg.add_base(BaseDef::new("ohm", "\u{3A9}", &resistance))
                 .unwrap();
             let actual = ureg
-                .add_base(BaseDef::new("Ohm", "\u{2126}", &resistance).prefixable(true))
+                .add_base(BaseDef::new("Ohm", "\u{2126}", &resistance))
                 .unwrap_err();
             let expected = UnitError::DuplicateName {
                 name: "\u{2126}".into(),
@@ -1172,11 +1222,8 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let length = dims.add_base("length", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_base(BaseDef::new("meter", "m", &length).prefixable(true))
-                .unwrap();
-            let actual = ureg
-                .add_base(BaseDef::new("m", "M", &length).prefixable(true))
-                .unwrap_err();
+            ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
+            let actual = ureg.add_base(BaseDef::new("m", "M", &length)).unwrap_err();
             let expected = UnitError::DuplicateName {
                 name: "m".into(),
                 registry: "test-ureg".into(),
@@ -1189,8 +1236,8 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let length = dims.add_base("length", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_prefix("milli", "m", 1e-3).unwrap();
-            let meter = ureg.add_base(BaseDef::new("meter", "m", &length).prefixable(true));
+            ureg.add_prefix("milli", "m", 1e-3, "si").unwrap();
+            let meter = ureg.add_base(BaseDef::new("meter", "m", &length).prefixes(&["si"]));
             assert!(meter.is_ok());
         }
 
@@ -1202,7 +1249,7 @@ mod tests {
             let mut another_dims = DimRegistry::new("test-reg-2");
             let another_length = another_dims.add_base("length", None).unwrap();
             let actual = ureg
-                .add_base(BaseDef::new("meter", "m", &another_length).prefixable(true))
+                .add_base(BaseDef::new("meter", "m", &another_length))
                 .unwrap_err();
             let expected = UnitError::Dimension(DimensionError::CrossRegistry {
                 left: dims_id,
@@ -1233,10 +1280,9 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let length = dims.add_base("length", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_base(BaseDef::new("meter", "m", &length).prefixable(true))
-                .unwrap();
+            ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
             let actual = ureg
-                .add_base(BaseDef::new("foot", "ft", &length).prefixable(true))
+                .add_base(BaseDef::new("foot", "ft", &length))
                 .unwrap_err();
             let expected = UnitError::DuplicateBase {
                 name: "foot".into(),
@@ -1253,10 +1299,9 @@ mod tests {
             dims.add_alias("distance", "length").unwrap();
             let distance = dims.get("distance").unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_base(BaseDef::new("meter", "m", &length).prefixable(true))
-                .unwrap();
+            ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
             let actual = ureg
-                .add_base(BaseDef::new("foot", "ft", &distance).prefixable(true))
+                .add_base(BaseDef::new("foot", "ft", &distance))
                 .unwrap_err();
             let expected = UnitError::DuplicateBase {
                 name: "foot".into(),
@@ -1309,6 +1354,71 @@ mod tests {
             };
             assert!(errors_match(&actual, &expected));
         }
+
+        /// A registry with prefixes `kilo` (family `multiple`) and `milli` (family
+        /// `submultiple`), and `gram` registered as `kilogram` taking `families`.
+        fn gram_registry(families: &[&str]) -> Result<UnitRegistry, UnitError> {
+            let mut dims = DimRegistry::new("test-reg");
+            let mass = dims.add_base("mass", None).unwrap();
+            let mut ureg = UnitRegistry::new("test-ureg", dims);
+            ureg.add_prefix("kilo", "k", 1e3, "multiple").unwrap();
+            ureg.add_prefix("milli", "m", 1e-3, "submultiple").unwrap();
+            ureg.add_base(
+                BaseDef::new("gram", "g", &mass)
+                    .prefixes(families)
+                    .prefixed("kilo"),
+            )?;
+            Ok(ureg)
+        }
+
+        #[test]
+        fn prefixed_stem_takes_its_listed_families() {
+            let ureg = gram_registry(&["multiple", "submultiple"]).unwrap();
+            assert_expands_to(&ureg, "mg", 1e-6, "kg");
+        }
+
+        #[test]
+        fn prefixed_stem_refuses_families_it_does_not_list() {
+            let ureg = gram_registry(&["multiple"]).unwrap();
+            let actual = ureg.parse("mg").unwrap_err();
+            let expected = UnitError::PrefixNotAccepted {
+                prefix: "milli".into(),
+                family: "submultiple".into(),
+                unit: "gram".into(),
+                registry: "test-ureg".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+            // The base itself is registered directly, so it still resolves.
+            assert_expands_to(&ureg, "kg", 1.0, "kg");
+        }
+
+        #[test]
+        fn prefixed_base_must_take_its_own_prefix_family() {
+            let actual = gram_registry(&["submultiple"]).err().unwrap();
+            let expected = UnitError::PrefixNotAccepted {
+                prefix: "kilo".into(),
+                family: "multiple".into(),
+                unit: "gram".into(),
+                registry: "test-ureg".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        #[test]
+        fn rejects_unknown_prefix_family() {
+            let mut dims = DimRegistry::new("test-reg");
+            let length = dims.add_base("length", None).unwrap();
+            let mut ureg = UnitRegistry::new("test-ureg", dims);
+            ureg.add_prefix("kilo", "k", 1e3, "multiple").unwrap();
+            let actual = ureg
+                .add_base(BaseDef::new("meter", "m", &length).prefixes(&["multple"]))
+                .unwrap_err();
+            let expected = UnitError::UnknownPrefixFamily {
+                family: "multple".into(),
+                registry: "test-ureg".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
     }
 
     mod add_prefixed_base {
@@ -1319,11 +1429,11 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let mass = dims.add_base("mass", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_prefix("kilo", "k", 1e3).unwrap();
+            ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
             let kg = ureg
                 .add_base(
                     BaseDef::new("gram", "g", &mass)
-                        .prefixable(true)
+                        .prefixes(&["si"])
                         .prefixed("k"),
                 )
                 .unwrap();
@@ -1340,11 +1450,11 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let length = dims.add_base("length", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_prefix("centi", "c", 1e-2).unwrap();
+            ureg.add_prefix("centi", "c", 1e-2, "si").unwrap();
             let cm = ureg
                 .add_base(
                     BaseDef::new("meter", "m", &length)
-                        .prefixable(true)
+                        .prefixes(&["si"])
                         .prefixed("centi"),
                 )
                 .unwrap();
@@ -1364,7 +1474,7 @@ mod tests {
             let actual = ureg
                 .add_base(
                     BaseDef::new("meter", "m", &length)
-                        .prefixable(true)
+                        .prefixes(&["si"])
                         .prefixed("2"),
                 )
                 .unwrap_err();
@@ -1380,11 +1490,11 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let length = dims.add_base("length", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_prefix("huge", "H", 1e308).unwrap();
+            ureg.add_prefix("huge", "H", 1e308, "si").unwrap();
             let actual = ureg
                 .add_base(
                     BaseDef::new("meter", "m", &length)
-                        .prefixable(true)
+                        .prefixes(&["si"])
                         .prefixed("huge"),
                 )
                 .unwrap_err();
@@ -1402,14 +1512,14 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let mass = dims.add_base("mass", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_prefix("kilo", "k", 1e3).unwrap();
+            ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
             let g = ureg
-                .add_base(BaseDef::new("gram", "g", &mass).prefixable(true))
+                .add_base(BaseDef::new("gram", "g", &mass).prefixes(&["si"]))
                 .unwrap();
             let actual = ureg
                 .add_base(
                     BaseDef::new("gram", "g", &mass)
-                        .prefixable(true)
+                        .prefixes(&["si"])
                         .prefixed("kilo"),
                 )
                 .unwrap_err();
@@ -1422,36 +1532,6 @@ mod tests {
             assert_eq!(ureg.base_unit(&mass), Some(g));
             // `kilogram` only resolves as the prefixed form of gram.
             assert_expands_to(&ureg, "kilogram", 1e3, "g");
-        }
-
-        #[test]
-        fn prefixed_stem_follows_prefixable() {
-            fn registry(prefixable: bool) -> UnitRegistry {
-                let mut dims = DimRegistry::new("test-reg");
-                let mass = dims.add_base("mass", None).unwrap();
-                let mut ureg = UnitRegistry::new("test-ureg", dims);
-                ureg.add_prefix("kilo", "k", 1e3).unwrap();
-                ureg.add_prefix("milli", "m", 1e-3).unwrap();
-                ureg.add_base(
-                    BaseDef::new("gram", "g", &mass)
-                        .prefixable(prefixable)
-                        .prefixed("kilo"),
-                )
-                .unwrap();
-                ureg
-            }
-
-            assert_expands_to(&registry(true), "mg", 1e-6, "kg");
-
-            let ureg = registry(false);
-            let actual = ureg.parse("mg").unwrap_err();
-            let expected = UnitError::NotPrefixable {
-                name: "gram".into(),
-                registry: "test-ureg".into(),
-            };
-            assert!(errors_match(&actual, &expected), "{actual:?}");
-            // The base itself is registered directly, so it still resolves.
-            assert_expands_to(&ureg, "kg", 1.0, "kg");
         }
     }
 
@@ -1511,9 +1591,7 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let length = dims.add_base("length", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            let meter = ureg
-                .add_base(BaseDef::new("meter", "m", &length).prefixable(true))
-                .unwrap();
+            let meter = ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
             let huge = ureg
                 .add_derived(DerivedDef::new("huge", "huge", &meter).scale(1e200))
                 .unwrap();
@@ -1657,17 +1735,17 @@ mod tests {
             let length = dims.add_base("length", None).unwrap();
             let mass = dims.add_base("mass", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_prefix("kilo", "k", 1e3).unwrap();
+            ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
             let m = ureg
                 .add_base(
                     BaseDef::new("meter", "m", &length)
-                        .prefixable(true)
+                        .prefixes(&["si"])
                         .alias("metre"),
                 )
                 .unwrap();
             ureg.add_base(
                 BaseDef::new("gram", "g", &mass)
-                    .prefixable(true)
+                    .prefixes(&["si"])
                     .alias("gramme")
                     .prefixed("kilo"),
             )
@@ -1805,9 +1883,10 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let mass = dims.add_base("mass", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_prefix("kilo", "k", 1e3).unwrap();
+            ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
             for alias in ["kilogram", "kg"] {
                 let def = BaseDef::new("gram", "g", &mass)
+                    .prefixes(&["si"])
                     .alias(alias)
                     .prefixed("kilo");
                 let actual = ureg.add_base(def).unwrap_err();
@@ -1845,7 +1924,7 @@ mod tests {
             let mut dims = DimRegistry::new("test-reg");
             let resistance = dims.add_base("resistance", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_base(BaseDef::new("ohm", "\u{2126}", &resistance).prefixable(true))
+            ureg.add_base(BaseDef::new("ohm", "\u{2126}", &resistance))
                 .unwrap();
             let ohm = ureg.get("\u{3A9}").unwrap();
             assert_eq!(ohm.to_string(), "\u{2126}");
@@ -1916,9 +1995,7 @@ mod tests {
             dims.add_alias("distance", "length").unwrap();
             let distance = dims.get("distance").unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            let m = ureg
-                .add_base(BaseDef::new("meter", "m", &length).prefixable(true))
-                .unwrap();
+            let m = ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
             assert_eq!(ureg.base_unit(&length), Some(m.clone()));
             assert_eq!(ureg.base_unit(&distance), Some(m.clone()));
             assert!(ureg.base_unit(&time).is_none());
@@ -1965,11 +2042,11 @@ mod tests {
             let length = dims.add_base("length", None).unwrap();
             let time = dims.add_base("time", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_prefix("milli", "m", 1e-3).unwrap();
+            ureg.add_prefix("milli", "m", 1e-3, "si").unwrap();
             let min = ureg
-                .add_base(BaseDef::new("minute", "min", &time).prefixable(true))
+                .add_base(BaseDef::new("minute", "min", &time).prefixes(&["si"]))
                 .unwrap();
-            ureg.add_base(BaseDef::new("inch", "in", &length).prefixable(true))
+            ureg.add_base(BaseDef::new("inch", "in", &length).prefixes(&["si"]))
                 .unwrap();
             assert_eq!(ureg.parse("min").unwrap(), Unit::Delta(min));
         }
@@ -1980,11 +2057,11 @@ mod tests {
             let length = dims.add_base("length", None).unwrap();
             let time = dims.add_base("time", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_prefix("deci", "d", 0.1).unwrap();
-            ureg.add_prefix("deca", "da", 10.0).unwrap();
-            ureg.add_base(BaseDef::new("meter", "m", &length).prefixable(true))
+            ureg.add_prefix("deci", "d", 0.1, "si").unwrap();
+            ureg.add_prefix("deca", "da", 10.0, "si").unwrap();
+            ureg.add_base(BaseDef::new("meter", "m", &length).prefixes(&["si"]))
                 .unwrap();
-            ureg.add_base(BaseDef::new("am", "am", &time).prefixable(true))
+            ureg.add_base(BaseDef::new("am", "am", &time).prefixes(&["si"]))
                 .unwrap();
             assert_expands_to(&ureg, "dam", 10.0, "m");
         }
@@ -1995,11 +2072,11 @@ mod tests {
             let length = dims.add_base("length", None).unwrap();
             let time = dims.add_base("time", None).unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
-            ureg.add_prefix("deci", "d", 0.1).unwrap();
-            ureg.add_prefix("deca", "da", 10.0).unwrap();
+            ureg.add_prefix("deci", "d", 0.1, "si").unwrap();
+            ureg.add_prefix("deca", "da", 10.0, "si").unwrap();
             // we make meter non prefixable
             ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
-            ureg.add_base(BaseDef::new("am", "am", &time).prefixable(true))
+            ureg.add_base(BaseDef::new("am", "am", &time).prefixes(&["si"]))
                 .unwrap();
             assert_expands_to(&ureg, "dam", 0.1, "am");
         }
@@ -2010,11 +2087,11 @@ mod tests {
             let Unit::Delta(m) = ureg.get("m").unwrap() else {
                 panic!("m not a delta unit")
             };
-            ureg.add_prefix("micro", "µ", 1e-6).unwrap();
+            ureg.add_prefix("micro", "µ", 1e-6, "si").unwrap();
             ureg.add_derived(
                 DerivedDef::new("angstrom", "Å", &m)
                     .scale(1e-10)
-                    .prefixable(true),
+                    .prefixes(&["si"]),
             )
             .unwrap();
             assert_expands_to(&ureg, "µm", 1e-6, "m");
@@ -2026,7 +2103,7 @@ mod tests {
             let cases = ["\u{B5}", "\u{3BC}"];
             for registered in cases {
                 let mut ureg = mks_registry();
-                ureg.add_prefix("micro", registered, 1e-6).unwrap();
+                ureg.add_prefix("micro", registered, 1e-6, "si").unwrap();
                 let micro_sign = ureg.parse("\u{B5}m").unwrap();
                 let mu = ureg.parse("\u{3BC}m").unwrap();
                 assert_eq!(
@@ -2084,14 +2161,14 @@ mod tests {
         #[test]
         fn rejects_prefix_overflowing_stem_scale() {
             let mut ureg = mks_registry();
-            ureg.add_prefix("quetta", "Q", 1e30).unwrap();
+            ureg.add_prefix("quetta", "Q", 1e30, "si").unwrap();
             let Some(Unit::Delta(m)) = ureg.get("m") else {
                 panic!("meter is not a delta unit");
             };
             ureg.add_derived(
                 DerivedDef::new("giant", "gnt", &m)
                     .scale(1e300)
-                    .prefixable(true),
+                    .prefixes(&["si"]),
             )
             .unwrap();
             let actual = ureg.parse("Qgnt").unwrap_err();
@@ -2105,7 +2182,7 @@ mod tests {
         #[test]
         fn defines_from_expression() {
             let mut ureg = mks_registry();
-            ureg.add_derived(DerivedDef::from_expr("newton", "N", "kg*m/s^2").prefixable(true))
+            ureg.add_derived(DerivedDef::from_expr("newton", "N", "kg*m/s^2").prefixes(&["si"]))
                 .unwrap();
             assert_expands_to(&ureg, "N", 1.0, "kg*m/s^2");
         }
@@ -2122,7 +2199,7 @@ mod tests {
         fn rejects_point_definition() {
             let mut ureg = mks_registry();
             let actual = ureg
-                .add_derived(DerivedDef::from_expr("x", "X", "degC").prefixable(true))
+                .add_derived(DerivedDef::from_expr("x", "X", "degC").prefixes(&["si"]))
                 .unwrap_err();
             let expected = UnitError::NotComposable {
                 name: "degree_Celsius".into(),
@@ -2134,12 +2211,12 @@ mod tests {
         fn propagates_parse_and_unknown_unit_errors() {
             let mut ureg = mks_registry();
             assert!(matches!(
-                ureg.add_derived(DerivedDef::from_expr("x", "X", "m*").prefixable(true))
+                ureg.add_derived(DerivedDef::from_expr("x", "X", "m*").prefixes(&["si"]))
                     .unwrap_err(),
                 UnitError::Parse { .. }
             ));
             assert!(matches!(
-                ureg.add_derived(DerivedDef::from_expr("x", "X", "parsec").prefixable(true))
+                ureg.add_derived(DerivedDef::from_expr("x", "X", "parsec").prefixes(&["si"]))
                     .unwrap_err(),
                 UnitError::UnknownUnit { .. }
             ));

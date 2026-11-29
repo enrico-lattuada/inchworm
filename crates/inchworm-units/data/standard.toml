@@ -10,9 +10,9 @@ version = "1"
 #   yard and pound agreement (1 yd = 0.9144 m, 1 lb = 0.45359237 kg exactly).
 # - Measured constants: CODATA 2022. Every other value below is exact by definition.
 
-# ---- SI prefixes (SI Brochure, Table 7) ----
+# ---- SI prefixes (SI Brochure, Table 7), in two families ----
 
-[prefix]
+[prefix.si_multiple]
 quetta = { symbol = "Q", factor = 1e30 }
 ronna = { symbol = "R", factor = 1e27 }
 yotta = { symbol = "Y", factor = 1e24 }
@@ -25,6 +25,8 @@ mega = { symbol = "M", factor = 1e6 }
 kilo = { symbol = "k", factor = 1e3 }
 hecto = { symbol = "h", factor = 1e2 }
 deca = { symbol = "da", factor = 1e1 }
+
+[prefix.si_submultiple]
 deci = { symbol = "d", factor = 1e-1 }
 centi = { symbol = "c", factor = 1e-2 }
 milli = { symbol = "m", factor = 1e-3 }
@@ -38,45 +40,48 @@ yocto = { symbol = "y", factor = 1e-24 }
 ronto = { symbol = "r", factor = 1e-27 }
 quecto = { symbol = "q", factor = 1e-30 }
 
+[prefix_union]
+si = ["si_multiple", "si_submultiple"]
+
 # ---- SI base units (SI Brochure, Table 2), and the units of the two angle kinds ----
 
 [base]
-meter = { symbol = "m", dimension = "length", prefixable = true, aliases = ["metre"] }
-gram = { symbol = "g", dimension = "mass", prefixable = true, prefix = "kilo", aliases = ["gramme"] }
-second = { symbol = "s", dimension = "time", prefixable = true }
-ampere = { symbol = "A", dimension = "electric_current", prefixable = true }
-kelvin = { symbol = "K", dimension = "temperature", prefixable = true }
-mole = { symbol = "mol", dimension = "amount_of_substance", prefixable = true }
-candela = { symbol = "cd", dimension = "luminous_intensity", prefixable = true }
-radian = { symbol = "rad", dimension = "plane_angle", prefixable = true }
-steradian = { symbol = "sr", dimension = "solid_angle", prefixable = true }
+meter = { symbol = "m", dimension = "length", prefixes = ["si"], aliases = ["metre"] }
+gram = { symbol = "g", dimension = "mass", prefixes = ["si"], prefix = "kilo", aliases = ["gramme"] }
+second = { symbol = "s", dimension = "time", prefixes = ["si"] }
+ampere = { symbol = "A", dimension = "electric_current", prefixes = ["si"] }
+kelvin = { symbol = "K", dimension = "temperature", prefixes = ["si"] }
+mole = { symbol = "mol", dimension = "amount_of_substance", prefixes = ["si"] }
+candela = { symbol = "cd", dimension = "luminous_intensity", prefixes = ["si"] }
+radian = { symbol = "rad", dimension = "plane_angle", prefixes = ["si"] }
+steradian = { symbol = "sr", dimension = "solid_angle", prefixes = ["si"] }
 # Base units of compound dimensions: each adds the axis of one kind from the dimensions file,
 # so Sv is not interchangeable with Gy (J/kg), nor Bq with Hz (1/s).
-sievert = { symbol = "Sv", dimension = "equivalent_dose", prefixable = true }
-becquerel = { symbol = "Bq", dimension = "activity", prefixable = true }
+sievert = { symbol = "Sv", dimension = "equivalent_dose", prefixes = ["si"] }
+becquerel = { symbol = "Bq", dimension = "activity", prefixes = ["si"] }
 
 [derived]
 # ---- mathematical constants, as dimensionless units (like a percent) ----
 pi = { symbol = "π", definition = "3.1415926535897932384626433832795028841971693993751" }
 
 # ---- SI derived units with special names (SI Brochure, Table 4) ----
-hertz = { symbol = "Hz", definition = "1 / s", prefixable = true }
-newton = { symbol = "N", definition = "kg m / s^2", prefixable = true }
-pascal = { symbol = "Pa", definition = "N / m^2", prefixable = true }
-joule = { symbol = "J", definition = "N m", prefixable = true }
-watt = { symbol = "W", definition = "J / s", prefixable = true }
-coulomb = { symbol = "C", definition = "A s", prefixable = true }
-volt = { symbol = "V", definition = "W / A", prefixable = true }
-farad = { symbol = "F", definition = "C / V", prefixable = true }
-ohm = { symbol = "Ω", definition = "V / A", prefixable = true }    # U+03A9; the ohm sign U+2126 folds to it
-siemens = { symbol = "S", definition = "A / V", prefixable = true }
-weber = { symbol = "Wb", definition = "V s", prefixable = true }
-tesla = { symbol = "T", definition = "Wb / m^2", prefixable = true }
-henry = { symbol = "H", definition = "Wb / A", prefixable = true }
-lumen = { symbol = "lm", definition = "cd sr", prefixable = true }
-lux = { symbol = "lx", definition = "lm / m^2", prefixable = true }
-katal = { symbol = "kat", definition = "mol / s", prefixable = true }
-gray = { symbol = "Gy", definition = "J / kg", prefixable = true }
+hertz = { symbol = "Hz", definition = "1 / s", prefixes = ["si"] }
+newton = { symbol = "N", definition = "kg m / s^2", prefixes = ["si"] }
+pascal = { symbol = "Pa", definition = "N / m^2", prefixes = ["si"] }
+joule = { symbol = "J", definition = "N m", prefixes = ["si"] }
+watt = { symbol = "W", definition = "J / s", prefixes = ["si"] }
+coulomb = { symbol = "C", definition = "A s", prefixes = ["si"] }
+volt = { symbol = "V", definition = "W / A", prefixes = ["si"] }
+farad = { symbol = "F", definition = "C / V", prefixes = ["si"] }
+ohm = { symbol = "Ω", definition = "V / A", prefixes = ["si"] }    # U+03A9; the ohm sign U+2126 folds to it
+siemens = { symbol = "S", definition = "A / V", prefixes = ["si"] }
+weber = { symbol = "Wb", definition = "V s", prefixes = ["si"] }
+tesla = { symbol = "T", definition = "Wb / m^2", prefixes = ["si"] }
+henry = { symbol = "H", definition = "Wb / A", prefixes = ["si"] }
+lumen = { symbol = "lm", definition = "cd sr", prefixes = ["si"] }
+lux = { symbol = "lx", definition = "lm / m^2", prefixes = ["si"] }
+katal = { symbol = "kat", definition = "mol / s", prefixes = ["si"] }
+gray = { symbol = "Gy", definition = "J / kg", prefixes = ["si"] }
 
 # ---- radioactivity ----
 disintegration = { symbol = "disintegration", definition = "Bq s" }
@@ -96,23 +101,23 @@ degree = { symbol = "°", definition = "π / 180 rad", aliases = ["deg"] }
 arcminute = { symbol = "′", definition = "deg / 60", aliases = ["arcmin"] }    # U+2032
 arcsecond = { symbol = "″", definition = "arcmin / 60", aliases = ["arcsec"] }    # U+2033
 hectare = { symbol = "ha", definition = "1e4 m^2" }
-liter = { symbol = "L", definition = "1e-3 m^3", prefixable = true, aliases = ["l", "litre", "ℓ"] }
-tonne = { symbol = "t", definition = "1000 kg", prefixable = true, aliases = ["metric_ton"] }
+liter = { symbol = "L", definition = "1e-3 m^3", prefixes = ["si"], aliases = ["l", "litre", "ℓ"] }
+tonne = { symbol = "t", definition = "1000 kg", prefixes = ["si"], aliases = ["metric_ton"] }
 atomic_mass_constant = { symbol = "m_u", definition = "1.66053906892e-27 kg" }    # CODATA 2022, measured
-dalton = { symbol = "Da", definition = "m_u", prefixable = true }
+dalton = { symbol = "Da", definition = "m_u", prefixes = ["si"] }
 unified_atomic_mass_unit = { symbol = "u", definition = "m_u" }
-electronvolt = { symbol = "eV", definition = "1.602176634e-19 J", prefixable = true }
+electronvolt = { symbol = "eV", definition = "1.602176634e-19 J", prefixes = ["si"] }
 
 # ---- other common units ----
 turn = { symbol = "tr", definition = "2 π rad", aliases = ["rev", "revolution"] }
 angstrom = { symbol = "Å", definition = "1e-10 m" }    # U+00C5; the angstrom sign U+212B folds to it
 nautical_mile = { symbol = "nmi", definition = "1852 m" }
 knot = { symbol = "kn", definition = "nmi / h" }
-bar = { symbol = "bar", definition = "1e5 Pa", prefixable = true }
+bar = { symbol = "bar", definition = "1e5 Pa", prefixes = ["si"] }
 standard_atmosphere = { symbol = "atm", definition = "101325 Pa" }
 torr = { symbol = "Torr", definition = "atm / 760" }
-calorie = { symbol = "cal", definition = "4.184 J", prefixable = true }    # thermochemical
-watt_hour = { symbol = "Wh", definition = "W h", prefixable = true }
+calorie = { symbol = "cal", definition = "4.184 J", prefixes = ["si"] }    # thermochemical
+watt_hour = { symbol = "Wh", definition = "W h", prefixes = ["si"] }
 
 # ---- US customary and imperial (NIST SP 811, Appendix B) ----
 inch = { symbol = "in", definition = "0.0254 m" }
@@ -131,9 +136,9 @@ horsepower = { symbol = "hp", definition = "550 ft lbf / s" }    # mechanical
 # ---- CGS mechanical units ----
 dyne = { symbol = "dyn", definition = "1e-5 N" }
 erg = { symbol = "erg", definition = "1e-7 J" }
-poise = { symbol = "P", definition = "0.1 Pa s", prefixable = true }
-stokes = { symbol = "St", definition = "1e-4 m^2 / s", prefixable = true }
-galileo = { symbol = "Gal", definition = "0.01 m / s^2", prefixable = true, aliases = ["gal_cgs"] }
+poise = { symbol = "P", definition = "0.1 Pa s", prefixes = ["si"] }
+stokes = { symbol = "St", definition = "1e-4 m^2 / s", prefixes = ["si"] }
+galileo = { symbol = "Gal", definition = "0.01 m / s^2", prefixes = ["si"], aliases = ["gal_cgs"] }
 
 [point]
 degree_Celsius = { symbol = "°C", delta = "K", offset = 273.15, aliases = ["degC", "celsius"] }

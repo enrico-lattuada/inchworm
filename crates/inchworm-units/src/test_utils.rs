@@ -9,7 +9,7 @@ use crate::{
 
 use proptest::prelude::*;
 
-/// Build a `UnitAtom` with `name = symbol` and `prefixable: false`
+/// Build a `UnitAtom` with `name = symbol` and no prefix families
 pub(crate) fn make_atom(
     registry_id: UnitRegistryId,
     symbol: &str,
@@ -21,7 +21,7 @@ pub(crate) fn make_atom(
         name: symbol.into(),
         symbol: symbol.into(),
         dimension,
-        prefixable: false,
+        prefix_families: Box::default(),
         kind: AtomKind::Base,
         aliases: Box::default(),
     };
@@ -41,7 +41,7 @@ pub(crate) fn make_derived_atom(
         name: symbol.into(),
         symbol: symbol.into(),
         dimension: definition.dimension().clone(),
-        prefixable: false,
+        prefix_families: Box::default(),
         kind: AtomKind::Derived(Box::new(Expansion::new(symbol, definition, scale).unwrap())),
         aliases: Box::default(),
     };
@@ -242,6 +242,32 @@ pub(crate) fn errors_match(actual: &UnitError, expected: &UnitError) -> bool {
                 },
             ) => name == expected_name && registry == expected_registry,
             (
+                UnitError::PrefixNotAccepted {
+                    prefix,
+                    family,
+                    unit,
+                    registry,
+                },
+                UnitError::PrefixNotAccepted {
+                    prefix: expected_prefix,
+                    family: expected_family,
+                    unit: expected_unit,
+                    registry: expected_registry,
+                },
+            ) => {
+                prefix == expected_prefix
+                    && family == expected_family
+                    && unit == expected_unit
+                    && registry == expected_registry
+            }
+            (
+                UnitError::UnknownPrefixFamily { family, registry },
+                UnitError::UnknownPrefixFamily {
+                    family: expected_family,
+                    registry: expected_registry,
+                },
+            ) => family == expected_family && registry == expected_registry,
+            (
                 UnitError::CrossRegistry { left, right },
                 UnitError::CrossRegistry {
                     left: expected_left,
@@ -389,27 +415,27 @@ pub(crate) fn mks_registry() -> UnitRegistry {
         .add_dimensionless_expr("plane_angle", "length / length")
         .unwrap();
     let mut ureg = UnitRegistry::new("test-ureg", dims);
-    ureg.add_prefix("kilo", "k", 1e3).unwrap();
-    ureg.add_prefix("milli", "m", 1e-3).unwrap();
-    ureg.add_prefix("centi", "c", 1e-2).unwrap();
+    ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
+    ureg.add_prefix("milli", "m", 1e-3, "si").unwrap();
+    ureg.add_prefix("centi", "c", 1e-2, "si").unwrap();
     let kg = ureg
         .add_base(
             BaseDef::new("gram", "g", &mass)
-                .prefixable(true)
+                .prefixes(&["si"])
                 .prefixed("kilo"),
         )
         .unwrap();
     let m = ureg
-        .add_base(BaseDef::new("meter", "m", &length).prefixable(true))
+        .add_base(BaseDef::new("meter", "m", &length).prefixes(&["si"]))
         .unwrap();
     let s = ureg
-        .add_base(BaseDef::new("second", "s", &time).prefixable(true))
+        .add_base(BaseDef::new("second", "s", &time).prefixes(&["si"]))
         .unwrap();
     let kelvin = ureg
-        .add_base(BaseDef::new("kelvin", "K", &temperature).prefixable(true))
+        .add_base(BaseDef::new("kelvin", "K", &temperature).prefixes(&["si"]))
         .unwrap();
     let rad = ureg
-        .add_base(BaseDef::new("radian", "rad", &plane_angle).prefixable(true))
+        .add_base(BaseDef::new("radian", "rad", &plane_angle).prefixes(&["si"]))
         .unwrap();
     let pi = std::f64::consts::PI;
     ureg.add_derived(DerivedDef::new("degree", "deg", &rad).scale(pi / 180.0))
@@ -419,7 +445,7 @@ pub(crate) fn mks_registry() -> UnitRegistry {
     let m2 = m.try_pow(Exp::int(2)).unwrap();
     let s2 = s.try_pow(Exp::int(2)).unwrap();
     let joule_def = kg.try_mul(&m2).unwrap().try_div(&s2).unwrap();
-    ureg.add_derived(DerivedDef::new("joule", "J", &joule_def).prefixable(true))
+    ureg.add_derived(DerivedDef::new("joule", "J", &joule_def).prefixes(&["si"]))
         .unwrap();
     let delta_deg_fahrenheit = ureg
         .add_derived(

@@ -22,8 +22,8 @@ pub(crate) fn test_registry() -> UnitRegistry {
         .add_dimensionless_expr("plane_angle", "length / length")
         .unwrap();
     let mut ureg = UnitRegistry::new("test-ureg", dims);
-    ureg.add_prefix("kilo", "k", 1e3).unwrap();
-    ureg.add_base(BaseDef::new("meter", "m", &length).prefixable(true))
+    ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
+    ureg.add_base(BaseDef::new("meter", "m", &length).prefixes(&["si"]))
         .unwrap();
     ureg.add_base(BaseDef::new("second", "s", &time)).unwrap();
     ureg.add_base(BaseDef::new("radian", "rad", &plane_angle))

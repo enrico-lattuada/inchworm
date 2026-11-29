@@ -10,7 +10,7 @@ pub struct BaseDef {
     name: Box<str>,
     symbol: Box<str>,
     dimension: Dimension,
-    prefixable: bool,
+    prefix_families: Vec<Box<str>>,
     prefix: Option<Box<str>>,
     aliases: Vec<Box<str>>,
 }
@@ -25,22 +25,27 @@ impl BaseDef {
             name: name.into(),
             symbol: symbol.into(),
             dimension: dimension.clone(),
-            prefixable: false,
+            prefix_families: Vec::new(),
             prefix: None,
             aliases: Vec::new(),
         }
     }
 
-    /// Whether the unit named in [`new`](Self::new) takes prefixes (`km` from `m`). Default: `false`.
+    /// The prefix families the unit takes, as a union (`km` from `m` when the family of
+    /// `kilo` is listed). Default: none.
     #[must_use]
-    pub fn prefixable(self, prefixable: bool) -> Self {
-        Self { prefixable, ..self }
+    pub fn prefixes(self, families: &[&str]) -> Self {
+        let prefix_families = families.iter().map(|&family| family.into()).collect();
+        Self {
+            prefix_families,
+            ..self
+        }
     }
 
     /// Registers the prefixed form (`kilogram`/`kg` for prefix `kilo`) as the base unit, and the
     /// unit named in [`new`](Self::new) as its stem (`gram := 1e-3 × kilogram`).
     ///
-    /// [`prefixable`](Self::prefixable) and [`alias`](Self::alias) apply to the stem; the base
+    /// [`prefixes`](Self::prefixes) and [`alias`](Self::alias) apply to the stem; the base
     /// itself never takes prefixes, since prefixes don't stack.
     #[must_use]
     pub fn prefixed(self, prefix: &str) -> Self {
@@ -51,10 +56,10 @@ impl BaseDef {
     }
 
     /// Adds `alias`: another identifier for this unit (`metre` for `meter`). It resolves like
-    /// the name, takes prefixes when the unit is [`prefixable`](Self::prefixable) (`kilometre`),
+    /// the name, takes prefixes when the unit is [`prefixes`](Self::prefixes) (`kilometre`),
     /// and is never displayed. Repeatable.
     /// On a prefixed base, aliases belong to the unit named in [`new`](Self::new),
-    /// like [`prefixable`](Self::prefixable).
+    /// like [`prefixes`](Self::prefixes).
     #[must_use]
     pub fn alias(mut self, alias: &str) -> Self {
         self.aliases.push(alias.into());
@@ -73,8 +78,8 @@ impl BaseDef {
         &self.dimension
     }
 
-    pub(crate) fn is_prefixable(&self) -> bool {
-        self.prefixable
+    pub(crate) fn prefix_families(&self) -> &[Box<str>] {
+        &self.prefix_families
     }
 
     pub(crate) fn prefix(&self) -> Option<&str> {
@@ -101,7 +106,7 @@ pub struct DerivedDef {
     symbol: Box<str>,
     definition: Definition,
     scale: f64,
-    prefixable: bool,
+    prefix_families: Vec<Box<str>>,
     aliases: Vec<Box<str>>,
 }
 
@@ -114,7 +119,7 @@ impl DerivedDef {
             symbol: symbol.into(),
             definition: Definition::Unit(definition.clone()),
             scale: 1.0,
-            prefixable: false,
+            prefix_families: Vec::new(),
             aliases: Vec::new(),
         }
     }
@@ -130,7 +135,7 @@ impl DerivedDef {
             symbol: symbol.into(),
             definition: Definition::Expr(expr.to_string()),
             scale: 1.0,
-            prefixable: false,
+            prefix_families: Vec::new(),
             aliases: Vec::new(),
         }
     }
@@ -141,14 +146,19 @@ impl DerivedDef {
         Self { scale, ..self }
     }
 
-    /// Whether the unit takes prefixes (`kJ` from `J`). Default: `false`.
+    /// The prefix families the unit takes, as a union (`kJ` from `J` when the family of
+    /// `kilo` is listed). Default: none.
     #[must_use]
-    pub fn prefixable(self, prefixable: bool) -> Self {
-        Self { prefixable, ..self }
+    pub fn prefixes(self, families: &[&str]) -> Self {
+        let prefix_families = families.iter().map(|&family| family.into()).collect();
+        Self {
+            prefix_families,
+            ..self
+        }
     }
 
     /// Adds `alias`: another identifier for this unit (`litre` for `liter`). It resolves like
-    /// the name, takes prefixes when the unit is [`prefixable`](Self::prefixable), and is never
+    /// the name, takes prefixes when the unit is [`prefixes`](Self::prefixes), and is never
     /// displayed. Repeatable.
     #[must_use]
     pub fn alias(mut self, alias: &str) -> Self {
@@ -172,8 +182,8 @@ impl DerivedDef {
         self.scale
     }
 
-    pub(crate) fn is_prefixable(&self) -> bool {
-        self.prefixable
+    pub(crate) fn prefix_families(&self) -> &[Box<str>] {
+        &self.prefix_families
     }
 
     pub(crate) fn aliases(&self) -> &[Box<str>] {
@@ -247,7 +257,7 @@ mod tests {
         assert_eq!(def.name(), "name");
         assert_eq!(def.symbol(), "sym");
         assert_eq!(def.dimension(), &dimension);
-        assert!(!def.is_prefixable());
+        assert!(def.prefix_families().is_empty());
         assert!(def.prefix().is_none());
         assert!(def.aliases().is_empty());
     }
@@ -261,7 +271,7 @@ mod tests {
             assert_eq!(def.name(), "name");
             assert_eq!(def.symbol(), "sym");
             assert_eq!(def.scale_factor(), 1.0);
-            assert!(!def.is_prefixable());
+            assert!(def.prefix_families().is_empty());
             assert!(def.aliases().is_empty());
         }
         assert!(matches!(from_unit.definition(), Definition::Unit(u) if *u == unit));

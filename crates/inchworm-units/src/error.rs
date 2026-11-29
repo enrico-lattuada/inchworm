@@ -39,6 +39,22 @@ pub enum UnitError {
     #[error("unit `{name}` in registry `{registry}` is not prefixable")]
     NotPrefixable { name: String, registry: String },
 
+    /// `unit` takes prefixes, but not those of `family`, the family of `prefix`.
+    #[error(
+        "unit `{unit}` in registry `{registry}` does not take prefix `{prefix}` (family `{family}`)"
+    )]
+    PrefixNotAccepted {
+        prefix: String,
+        family: String,
+        unit: String,
+        registry: String,
+    },
+
+    /// A unit lists `family` among the prefix families it takes, but no prefix in `registry`
+    /// belongs to it.
+    #[error("no prefix in registry `{registry}` belongs to family `{family}`")]
+    UnknownPrefixFamily { family: String, registry: String },
+
     /// The two operands' atoms were minted by different `UnitRegistry`
     /// instances.
     #[error("cannot mix units from registry `{left:?}` and registry `{right:?}`")]
