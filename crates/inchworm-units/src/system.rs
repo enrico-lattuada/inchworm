@@ -28,14 +28,14 @@ impl System {
         }
     }
 
-    /// Adds `unit` as the system's unit of its dimension's axis.
+    /// Adds `unit` as the system's unit of its dimension's axis (e.g., `cm` for `length`).
     #[must_use]
     pub fn unit(mut self, unit: &DeltaUnit) -> Self {
         self.units.push(unit.clone());
         self
     }
 
-    /// Adds `unit` as the system's preferred unit for its dimension.
+    /// Adds `unit` as the system's preferred unit for its dimension (e.g., `J` for `energy`).
     #[must_use]
     pub fn preferred(mut self, unit: &DeltaUnit) -> Self {
         self.preferred.push(unit.clone());
@@ -47,22 +47,23 @@ impl System {
         &self.name
     }
 
-    /// This system's units (one per axis).
+    /// The units that replace base units, one per axis (e.g., `cm`, `g` and `s` in CGS).
     pub fn units(&self) -> &[DeltaUnit] {
         &self.units
     }
 
-    /// This system's preferred units (one per dimension).
+    /// The preferred units, one per dimension (e.g., `dyn` and `erg` in CGS).
     pub fn preferred_units(&self) -> &[DeltaUnit] {
         &self.preferred
     }
 
-    /// ...
+    /// The system's unit of the axis `axis`, if it overrides it.
     fn unit_for(&self, axis: &Dimension) -> Option<&DeltaUnit> {
         self.units.iter().find(|unit| unit.dimension() == axis)
     }
 
-    /// The preferred unit whose dimension equals `dimension`, if any. Equality is exact.
+    /// The preferred unit whose dimension equals `dimension`, if any. Equality is exact: for
+    /// instance, torque (`energy / plane_angle`) does not find the preferred unit of `energy`.
     pub fn preferred_for(&self, dimension: &Dimension) -> Option<&DeltaUnit> {
         self.preferred
             .iter()
@@ -73,12 +74,13 @@ impl System {
     /// `N` in CGS is `(1e5, g·cm/s²)`.
     ///
     /// `unit` is expanded to base units, and each base unit the system overrides is replaced
-    /// by the system's unit of that axis. Base units of compound dimensions (`sievert`) are not
-    /// on a single axis, so they are kept as they are.
+    /// by the system's unit of that axis. Base units of compound dimensions (`newton` in a
+    /// registry built on force) are not on a single axis, so they are kept as they are.
     ///
     /// # Errors
     ///
-    /// Returns any error of [`DeltaUnit::to_base`] or [`DeltaUnit::converter_to`].
+    /// Returns any error of [`DeltaUnit::to_base`], [`DeltaUnit::try_mul`],
+    /// [`DeltaUnit::try_pow`], or [`DeltaUnit::converter_to`].
     pub fn reduce(&self, unit: &DeltaUnit) -> Result<(f64, DeltaUnit), UnitError> {
         let (_, base) = unit.to_base()?;
         let mut target = DeltaUnit::dimensionless();
