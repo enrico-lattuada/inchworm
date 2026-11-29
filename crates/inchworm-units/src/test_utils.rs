@@ -28,7 +28,7 @@ pub(crate) fn make_atom(
     UnitAtom::new(data)
 }
 
-/// Build a `Derived` `UnitAtom` with `name = symbol` and `prefixable: false`
+/// Build a `Derived` `UnitAtom` with `name = symbol` and no prefix families
 pub(crate) fn make_derived_atom(
     registry_id: UnitRegistryId,
     symbol: &str,
