@@ -24,7 +24,8 @@ impl UnitRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Unit, test_utils::assert_close};
+    use crate::{Unit, UnitError, test_utils::assert_close};
+    use inchworm_dimensions::{CompatPolicy, CompatRule};
 
     /// The factor converting 1 `from` to `to` in the standard registry.
     fn factor(ureg: &UnitRegistry, from: &str, to: &str) -> f64 {
@@ -34,6 +35,16 @@ mod tests {
             .converter_to(&to_unit)
             .unwrap_or_else(|e| panic!("{from} -> {to}: {e}"))
             .apply(1.0)
+    }
+
+    /// Whether converting `from` to `to` fails as partially compatible.
+    fn partially_compatible(ureg: &UnitRegistry, from: &str, to: &str) -> bool {
+        let from_unit = ureg.parse(from).unwrap();
+        let to_unit = ureg.parse(to).unwrap();
+        matches!(
+            from_unit.converter_to(&to_unit),
+            Err(UnitError::PartiallyCompatibleDimensions { .. })
+        )
     }
 
     #[test]
@@ -58,6 +69,77 @@ mod tests {
             100.0,
         );
         assert!(matches!(celsius, Unit::Point(_)));
+    }
+
+    #[test]
+    fn gray_is_joule_per_kilogram() {
+        let ureg = UnitRegistry::standard();
+        assert_close(factor(&ureg, "Gy", "J/kg"), 1.0);
+        assert_close(factor(&ureg, "mGy", "Gy"), 1e-3);
+    }
+
+    #[test]
+    fn sievert_is_not_interchangeable_with_gray() {
+        let ureg = UnitRegistry::standard();
+        for (from, to) in [("Sv", "Gy"), ("Sv", "J/kg"), ("Gy", "Sv")] {
+            assert!(partially_compatible(&ureg, from, to), "{from} -> {to}");
+        }
+    }
+
+    #[test]
+    fn a_weighting_factor_turns_gray_into_sievert() {
+        let ureg = UnitRegistry::standard();
+        // Absorbed dose times a radiation weighting factor (in Sv/Gy) is an equivalent dose.
+        assert_close(factor(&ureg, "Gy Sv/Gy", "Sv"), 1.0);
+    }
+
+    #[test]
+    fn a_policy_permits_gray_to_sievert() {
+        let ureg = UnitRegistry::standard();
+        let dims = ureg.dims();
+        let policy = CompatPolicy::strict().allow(CompatRule::Pair(
+            dims.get("equivalent_dose").unwrap(),
+            dims.get("absorbed_dose").unwrap(),
+        ));
+        let converter = ureg
+            .parse("mGy")
+            .unwrap()
+            .converter_to_with(&ureg.parse("Sv").unwrap(), &policy)
+            .unwrap();
+        assert_close(converter.apply(1.0), 1e-3);
+    }
+
+    #[test]
+    fn sievert_keeps_its_kind_in_base_units() {
+        let ureg = UnitRegistry::standard();
+        let Unit::Delta(sievert) = ureg.parse("mSv").unwrap() else {
+            panic!("mSv is a delta unit")
+        };
+        let (scale, base) = sievert.to_base().unwrap();
+        assert_close(scale, 1e-3);
+        assert_eq!(base.to_string(), "Sv");
+    }
+
+    #[test]
+    fn becquerel_is_not_interchangeable_with_hertz() {
+        let ureg = UnitRegistry::standard();
+        for (from, to) in [("Bq", "Hz"), ("Bq", "1/s"), ("Hz", "Bq")] {
+            assert!(partially_compatible(&ureg, from, to), "{from} -> {to}");
+        }
+        assert_close(factor(&ureg, "kBq", "Bq"), 1e3);
+    }
+
+    #[test]
+    fn disintegrations_per_minute_convert_to_becquerel() {
+        let ureg = UnitRegistry::standard();
+        assert_close(factor(&ureg, "dpm", "Bq"), 1.0 / 60.0);
+    }
+
+    #[test]
+    fn effective_dose_is_an_alias_of_equivalent_dose() {
+        let ureg = UnitRegistry::standard();
+        let dims = ureg.dims();
+        assert_eq!(dims.get("effective_dose"), dims.get("equivalent_dose"));
     }
 
     #[test]

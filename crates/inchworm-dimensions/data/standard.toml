@@ -25,6 +25,9 @@ plane_angle = { definition = "length / length", aliases = ["angle"] }
 solid_angle = { definition = "length^2 / length^2" }
 # ---- named dimensionless kinds ----
 strain = { definition = "length / length" }
+# Kinds that keep a quantity apart from others with the same signature.
+radiation_weighting = { definition = "mass / mass" }
+nuclear_transformations = { definition = "time / time" }
 
 
 # ---- named derived dimensions ----
@@ -45,3 +48,6 @@ angular_velocity = { definition = "plane_angle / time" }
 angular_acceleration = { definition = "plane_angle / time^2" }
 torque = { definition = "energy / plane_angle" }
 luminous_flux = { definition = "luminous_intensity * solid_angle" }
+absorbed_dose = { definition = "energy / mass" }
+equivalent_dose = { definition = "absorbed_dose * radiation_weighting", aliases = ["effective_dose"] }
+activity = { definition = "nuclear_transformations / time" }

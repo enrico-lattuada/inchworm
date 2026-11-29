@@ -50,6 +50,10 @@ mole = { symbol = "mol", dimension = "amount_of_substance", prefixable = true }
 candela = { symbol = "cd", dimension = "luminous_intensity", prefixable = true }
 radian = { symbol = "rad", dimension = "plane_angle", prefixable = true }
 steradian = { symbol = "sr", dimension = "solid_angle", prefixable = true }
+# Base units of compound dimensions: each adds the axis of one kind from the dimensions file,
+# so Sv is not interchangeable with Gy (J/kg), nor Bq with Hz (1/s).
+sievert = { symbol = "Sv", dimension = "equivalent_dose", prefixable = true }
+becquerel = { symbol = "Bq", dimension = "activity", prefixable = true }
 
 [derived]
 # ---- mathematical constants, as dimensionless units (like a percent) ----
@@ -72,6 +76,11 @@ henry = { symbol = "H", definition = "Wb / A", prefixable = true }
 lumen = { symbol = "lm", definition = "cd sr", prefixable = true }
 lux = { symbol = "lx", definition = "lm / m^2", prefixable = true }
 katal = { symbol = "kat", definition = "mol / s", prefixable = true }
+gray = { symbol = "Gy", definition = "J / kg", prefixable = true }
+
+# ---- radioactivity ----
+disintegration = { symbol = "disintegration", definition = "Bq s" }
+disintegrations_per_minute = { symbol = "dpm", definition = "disintegration / min" }
 
 # ---- temperature differences (the readings are in [point]) ----
 degree_Rankine = { symbol = "°R", definition = "5/9 K", aliases = ["degR", "rankine"] }
