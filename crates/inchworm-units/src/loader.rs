@@ -4,7 +4,8 @@ use inchworm_dimensions::__private::topological_order;
 use inchworm_dimensions::{DimRegistry, DimensionError};
 
 use crate::{
-    BaseDef, DerivedDef, PointDef, Unit, UnitError, UnitRegistry, fold::lookup_key, parse::idents,
+    BaseDef, DeltaUnit, DerivedDef, PointDef, System, Unit, UnitError, UnitRegistry,
+    fold::lookup_key, parse::idents,
 };
 
 pub(crate) const SUPPORTED_SCHEMA: u32 = 1;
@@ -31,6 +32,9 @@ pub(crate) struct UnitFile {
     /// `[point]` entries.
     #[serde(default)]
     pub point: BTreeMap<String, PointEntry>,
+    /// `[system.<name>]` entries.
+    #[serde(default)]
+    pub system: BTreeMap<String, SystemEntry>,
 }
 
 /// The `[registry]` table: metadata for a freshly built registry.
@@ -38,6 +42,9 @@ pub(crate) struct UnitFile {
 pub(crate) struct RegistryMeta {
     pub name: String,
     pub version: String,
+    /// The system [`UnitRegistry::default_system`] returns, if any.
+    #[serde(default)]
+    pub default_system: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -79,6 +86,18 @@ pub(crate) struct PointEntry {
     pub offset: f64,
     #[serde(default)]
     pub aliases: Vec<String>,
+}
+
+/// A `[system.<name>]` entry: unit expressions, parsed once every unit is loaded.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SystemEntry {
+    /// The units that replace base units, one per axis.
+    #[serde(default)]
+    pub units: Vec<String>,
+    /// The preferred units, one per dimension.
+    #[serde(default)]
+    pub preferred: Vec<String>,
 }
 
 /// Deserializes `src` and checks its schema version.
@@ -164,24 +183,38 @@ fn derived_def(
         .fold(def, |def, alias| def.alias(alias))
 }
 
+/// `expr` parsed in `registry`, which must give a delta unit.
+fn delta_unit(registry: &UnitRegistry, expr: &str) -> Result<DeltaUnit, UnitError> {
+    match registry.parse(expr)? {
+        Unit::Delta(delta) => Ok(delta),
+        Unit::Point(point) => Err(UnitError::NotComposable {
+            name: point.name().into(),
+        }),
+    }
+}
+
 fn point_def(
     registry: &UnitRegistry,
     name: &str,
     entry: &PointEntry,
 ) -> Result<PointDef, UnitError> {
-    let delta = match registry.parse(&entry.delta)? {
-        Unit::Delta(delta) => delta,
-        Unit::Point(point) => {
-            return Err(UnitError::NotComposable {
-                name: point.name().into(),
-            });
-        }
-    };
+    let delta = delta_unit(registry, &entry.delta)?;
     let def = PointDef::new(name, &entry.symbol, &delta, entry.offset);
     Ok(entry
         .aliases
         .iter()
         .fold(def, |def, alias| def.alias(alias)))
+}
+
+fn system(registry: &UnitRegistry, name: &str, entry: &SystemEntry) -> Result<System, UnitError> {
+    let mut system = System::new(name);
+    for unit in entry.units.iter() {
+        system = system.unit(&delta_unit(registry, &unit)?);
+    }
+    for preferred in entry.preferred.iter() {
+        system = system.preferred(&delta_unit(registry, preferred)?);
+    }
+    Ok(system)
 }
 
 enum Pending<'a> {
@@ -320,6 +353,12 @@ pub(crate) fn load_registry(src: &str, dims: DimRegistry) -> Result<UnitRegistry
                 ureg.add_point(point_def(&ureg, &name, entry)?)?;
             }
         }
+    }
+    for (name, entry) in &file.system {
+        ureg.add_system(system(&ureg, name, entry)?)?;
+    }
+    if let Some(name) = &file.registry.default_system {
+        ureg.set_default_system(name)?;
     }
     Ok(ureg)
 }
@@ -793,6 +832,89 @@ mod tests {
             );
             let expected = UnitError::UnknownPrefixFamily {
                 family: "binary".into(),
+                registry: "test-ureg".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        /// The source of a registry with base units `m` (taking `si`), `g` (as `kg`) and `s`,
+        /// the prefixes kilo and centi, the derived unit `dyn`, and `extra` (a system section,
+        /// say), with `default_system` in `[registry]` if given.
+        fn with_systems(default_system: Option<&str>, extra: &str) -> String {
+            let default = default_system
+                .map(|name| format!("default_system = \"{name}\""))
+                .unwrap_or_default();
+            format!(
+                r#"schema = 1
+
+                [registry]
+                name = "test-ureg"
+                version = "0.1.0"
+                {default}
+
+                [prefix.si]
+                kilo = {{ symbol = "k", factor = 1e3 }}
+                centi = {{ symbol = "c", factor = 1e-2 }}
+
+                [base]
+                meter = {{ symbol = "m", dimension = "length", prefixes = ["si"] }}
+                gram = {{ symbol = "g", dimension = "mass", prefixes = ["si"], prefix = "kilo" }}
+                second = {{ symbol = "s", dimension = "time" }}
+
+                [derived]
+                dyne = {{ symbol = "dyn", definition = "1e-5 kg m / s^2" }}
+
+                {extra}
+                "#
+            )
+        }
+
+        #[test]
+        fn loads_systems_and_the_default() {
+            let src = with_systems(
+                Some("CGS"),
+                r#"
+                [system.CGS]
+                units = ["cm", "g", "s"]
+                preferred = ["dyn"]
+                "#,
+            );
+            let ureg = load_registry(&src, dims()).unwrap();
+            let cgs = ureg.default_system().unwrap();
+            assert_eq!(cgs.name(), "CGS");
+            assert_eq!(cgs.units().len(), 3);
+            assert_eq!(cgs.preferred_units().len(), 1);
+        }
+
+        #[test]
+        fn has_no_default_system_unless_named() {
+            let src = with_systems(None, "[system.CGS]\nunits = [\"cm\"]");
+            let ureg = load_registry(&src, dims()).unwrap();
+            assert!(ureg.system("CGS").is_some());
+            assert!(ureg.default_system().is_none());
+        }
+
+        #[test]
+        fn rejects_unknown_default_system() {
+            let src = with_systems(Some("SI"), "");
+            let actual = load_registry(&src, dims())
+                .err()
+                .expect("the load should fail");
+            let expected = UnitError::UnknownSystem {
+                name: "SI".into(),
+                registry: "test-ureg".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        #[test]
+        fn rejects_unknown_unit_in_a_system() {
+            let src = with_systems(None, "[system.CGS]\nunits = [\"inch\"]");
+            let actual = load_registry(&src, dims())
+                .err()
+                .expect("the load should fail");
+            let expected = UnitError::UnknownUnit {
+                name: "inch".into(),
                 registry: "test-ureg".into(),
             };
             assert!(errors_match(&actual, &expected), "{actual:?}");
