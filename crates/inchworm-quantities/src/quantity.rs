@@ -1,5 +1,5 @@
 use inchworm_dimensions::CompatPolicy;
-use inchworm_units::Unit;
+use inchworm_units::{System, Unit};
 
 use crate::{compat::effective_policy, error::QuantityError, magnitude::Magnitude};
 
@@ -72,6 +72,43 @@ impl<M: Magnitude> Quantity<M> {
             self.magnitude_in(target, policy)?,
             target.clone(),
         ))
+    }
+
+    /// This quantity expressed in `system`'s units: `2 N` in CGS is `200000 g·cm/s²` (see
+    /// [`System::reduce`]).
+    ///
+    /// A reading in a point unit (`20 °C`) is returned unchanged: expressing it in a system's
+    /// delta unit would measure it from absolute zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QuantityError::Unit`] if the unit cannot be reduced (see [`System::reduce`]).
+    pub fn to_system(&self, system: &System) -> Result<Quantity<M::Output>, QuantityError> {
+        let target = match &self.unit {
+            Unit::Delta(delta) => Unit::Delta(system.reduce(delta)?.1),
+            Unit::Point(_) => self.unit.clone(),
+        };
+        self.to_with(&target, &CompatPolicy::strict())
+    }
+
+    /// This quantity in `system`'s preferred unit for its dimension (`kg·m²/s²` in SI is `J`),
+    /// or in its own unit if there is none.
+    ///
+    /// A reading in a point unit (`20 °C`) is returned unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QuantityError::Unit`] if the conversion to the preferred unit fails, such as
+    /// when its scale ratio is out of range.
+    pub fn to_preferred(&self, system: &System) -> Result<Quantity<M::Output>, QuantityError> {
+        let target = match &self.unit {
+            Unit::Delta(delta) => system.preferred_for(delta.dimension()).map_or_else(
+                || self.unit.clone(),
+                |preferred| Unit::Delta(preferred.clone()),
+            ),
+            Unit::Point(_) => self.unit.clone(),
+        };
+        self.to_with(&target, &CompatPolicy::strict())
     }
 }
 
@@ -309,6 +346,14 @@ mod tests {
     use crate::{CompatRule, CompatScope, set_global_policy};
     use inchworm_units::UnitError;
 
+    /// The delta unit `expr` in `ureg`.
+    fn delta(ureg: &inchworm_units::UnitRegistry, expr: &str) -> inchworm_units::DeltaUnit {
+        let Unit::Delta(delta) = unit(ureg, expr) else {
+            panic!("{expr} is not a delta unit")
+        };
+        delta
+    }
+
     mod new {
         use super::*;
 
@@ -441,6 +486,79 @@ mod tests {
             let converted = Quantity::new(2.0, unit(&ureg, "rad/s")).to(&unit(&ureg, "1/s"));
             set_global_policy(original);
             assert_close(*converted.unwrap().magnitude(), 2.0);
+        }
+    }
+
+    mod to_system {
+        use super::*;
+
+        #[test]
+        fn expresses_the_quantity_in_the_system_units() {
+            let ureg = test_registry();
+            let system = System::new("km").unit(&delta(&ureg, "km"));
+            let reduced = Quantity::new(5000.0, unit(&ureg, "m/s"))
+                .to_system(&system)
+                .unwrap();
+            assert_close(*reduced.magnitude(), 5.0);
+            assert_eq!(reduced.unit(), &unit(&ureg, "km/s"));
+        }
+
+        #[test]
+        fn promotes_integer_magnitudes() {
+            let ureg = test_registry();
+            let system = System::new("km").unit(&delta(&ureg, "km"));
+            let reduced: Quantity<f64> = Quantity::new(5000_i64, unit(&ureg, "m"))
+                .to_system(&system)
+                .unwrap();
+            assert_close(*reduced.magnitude(), 5.0);
+        }
+
+        #[test]
+        fn returns_readings_unchanged() {
+            let ureg = test_registry();
+            let system = System::new("fahrenheit").unit(&delta(&ureg, "delta_degF"));
+            let reading = Quantity::new(20.0, unit(&ureg, "degC"))
+                .to_system(&system)
+                .unwrap();
+            assert_close(*reading.magnitude(), 20.0);
+            assert_eq!(reading.unit(), &unit(&ureg, "degC"));
+        }
+    }
+
+    mod to_preferred {
+        use super::*;
+
+        #[test]
+        fn converts_to_the_preferred_unit_of_the_dimension() {
+            let ureg = test_registry();
+            let system = System::new("km").preferred(&delta(&ureg, "km"));
+            let preferred = Quantity::new(5000.0, unit(&ureg, "m"))
+                .to_preferred(&system)
+                .unwrap();
+            assert_close(*preferred.magnitude(), 5.0);
+            assert_eq!(preferred.unit(), &unit(&ureg, "km"));
+        }
+
+        #[test]
+        fn keeps_the_unit_without_a_preferred_one() {
+            let ureg = test_registry();
+            let system = System::new("km").preferred(&delta(&ureg, "km"));
+            let kept = Quantity::new(3.0, unit(&ureg, "s"))
+                .to_preferred(&system)
+                .unwrap();
+            assert_close(*kept.magnitude(), 3.0);
+            assert_eq!(kept.unit(), &unit(&ureg, "s"));
+        }
+
+        #[test]
+        fn returns_readings_unchanged() {
+            let ureg = test_registry();
+            let system = System::new("kelvin").preferred(&delta(&ureg, "K"));
+            let reading = Quantity::new(20.0, unit(&ureg, "degC"))
+                .to_preferred(&system)
+                .unwrap();
+            assert_close(*reading.magnitude(), 20.0);
+            assert_eq!(reading.unit(), &unit(&ureg, "degC"));
         }
     }
 
