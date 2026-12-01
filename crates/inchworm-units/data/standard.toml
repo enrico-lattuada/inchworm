@@ -3,6 +3,7 @@ schema = 1
 [registry]
 name = "standard"
 version = "1"
+default_system = "SI"
 
 # Sources:
 # - SI: BIPM, The International System of Units (SI Brochure), 9th edition (2019, v3.01 2024).
@@ -163,3 +164,20 @@ galileo = { symbol = "Gal", definition = "0.01 m / s^2", prefixes = ["si"], alia
 [point]
 degree_Celsius = { symbol = "°C", delta = "K", offset = 273.15, aliases = ["degC", "celsius"] }
 degree_Fahrenheit = { symbol = "°F", delta = "degR", offset = 459.67, aliases = ["degF", "fahrenheit"] }
+
+# ---- systems: the units to express results in (the base units above stay the reference) ----
+
+# SI: the base units, with the named derived units of SI Brochure Table 4 preferred. The gray
+# is left out: its dimension (J/kg) is also that of m^2/s^2, which is not always a dose.
+[system.SI]
+preferred = ["N", "Pa", "J", "W", "C", "V", "F", "Ω", "S", "Wb", "T", "H", "Hz", "lm", "lx", "kat", "Sv", "Bq"]
+
+# Mechanical CGS.
+[system.CGS]
+units = ["cm", "g", "s"]
+preferred = ["dyn", "erg", "Gal", "P", "St"]
+
+# Imperial, as the absolute foot-pound-second system; forces are shown in lbf.
+[system.imperial]
+units = ["ft", "lb", "s", "degR"]
+preferred = ["lbf", "psi", "hp"]

@@ -47,11 +47,35 @@ mod tests {
         )
     }
 
+    /// `unit` reduced in the standard system `system`: the factor and the reduced unit.
+    fn reduce(ureg: &UnitRegistry, system: &str, unit: &str) -> (f64, Unit) {
+        let Unit::Delta(unit) = ureg.parse(unit).unwrap() else {
+            panic!("{unit} is not a delta unit")
+        };
+        let (factor, reduced) = ureg.system(system).unwrap().reduce(&unit).unwrap();
+        (factor, Unit::Delta(reduced))
+    }
+
+    /// The symbol of `system`'s preferred unit for the dimension of `unit`, if any.
+    fn preferred(ureg: &UnitRegistry, system: &str, unit: &str) -> Option<String> {
+        let dimension = ureg.parse(unit).unwrap().dimension().clone();
+        ureg.system(system)
+            .unwrap()
+            .preferred_for(&dimension)
+            .map(ToString::to_string)
+    }
+
     #[test]
     fn standard_registry_loads() {
         let ureg = UnitRegistry::standard();
         assert_eq!(ureg.name(), "standard");
         assert!(ureg.get("meter").is_some());
+    }
+
+    #[test]
+    fn si_is_the_default_system() {
+        let ureg = UnitRegistry::standard();
+        assert_eq!(ureg.default_system().unwrap().name(), "SI");
     }
 
     #[test]
@@ -247,6 +271,48 @@ mod tests {
             assert!(
                 matches!(&actual, UnitError::PrefixNotAccepted { family, .. } if family == "binary"),
                 "{refused}: {actual:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn systems_reduce_to_their_own_units() {
+        let ureg = UnitRegistry::standard();
+        let cases = [
+            ("SI", "km/h", 1.0 / 3.6, "m/s"),
+            ("CGS", "N", 1e5, "g cm / s^2"),
+            ("CGS", "A", 1.0, "A"),
+            (
+                "imperial",
+                "J",
+                1.0 / (0.45359237 * 0.3048 * 0.3048),
+                "lb ft^2 / s^2",
+            ),
+            ("imperial", "K", 1.8, "°R"),
+        ];
+        for (system, unit, factor, reduced) in cases {
+            let (actual_factor, actual) = reduce(&ureg, system, unit);
+            assert_close(actual_factor, factor);
+            assert_eq!(actual, ureg.parse(reduced).unwrap(), "{unit} in {system}");
+        }
+    }
+
+    #[test]
+    fn systems_prefer_their_named_units() {
+        let ureg = UnitRegistry::standard();
+        let cases = [
+            ("SI", "kg m^2 / s^2", Some("J")),
+            ("SI", "1/s", Some("Hz")),
+            ("SI", "N m / rad", None),
+            ("SI", "m^2 / s^2", None),
+            ("CGS", "g cm / s^2", Some("dyn")),
+            ("imperial", "lb ft / s^2", Some("lbf")),
+        ];
+        for (system, unit, expected) in cases {
+            assert_eq!(
+                preferred(&ureg, system, unit).as_deref(),
+                expected,
+                "{unit} in {system}"
             );
         }
     }
