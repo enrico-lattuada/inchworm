@@ -209,7 +209,7 @@ fn point_def(
 fn system(registry: &UnitRegistry, name: &str, entry: &SystemEntry) -> Result<System, UnitError> {
     let mut system = System::new(name);
     for unit in entry.units.iter() {
-        system = system.unit(&delta_unit(registry, &unit)?);
+        system = system.unit(&delta_unit(registry, unit)?);
     }
     for preferred in entry.preferred.iter() {
         system = system.preferred(&delta_unit(registry, preferred)?);
