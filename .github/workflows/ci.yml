@@ -23,6 +23,11 @@ on:
   schedule:
     - cron: "0 6 * * 1"
 
+# One run per branch or pull request: a newer commit cancels the run still in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   pre-commit:
     runs-on: ubuntu-latest
