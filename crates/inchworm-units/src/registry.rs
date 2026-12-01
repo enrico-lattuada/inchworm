@@ -2,14 +2,15 @@
 //! and the only place unit invariants are checked.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
 use inchworm_dimensions::{DimRegistry, Dimension, DimensionError, Exp};
 
 use crate::{
-    BaseDef, DeltaUnit, DerivedDef, PointDef, PointUnit, Unit, UnitError, UnitId, UnitRegistryId,
+    BaseDef, DeltaUnit, DerivedDef, PointDef, PointUnit, System, Unit, UnitError, UnitId,
+    UnitRegistryId,
     atom::{AtomData, AtomKind, Expansion, PointAtom, PointData, UnitAtom},
     def::Definition,
     fold::lookup_key,
@@ -186,6 +187,8 @@ pub struct UnitRegistry {
     prefixes: HashMap<Box<str>, Prefix>,
     prefix_by_symbol: HashMap<Box<str>, Box<str>>,
     prefixed: RwLock<PrefixedCache>,
+    systems: BTreeMap<Box<str>, System>,
+    default_system: Option<Box<str>>,
 }
 
 // ---- instantiation ----
@@ -209,6 +212,8 @@ impl UnitRegistry {
             prefixes: HashMap::new(),
             prefix_by_symbol: HashMap::new(),
             prefixed: RwLock::new(HashMap::new()),
+            systems: BTreeMap::new(),
+            default_system: None,
         }
     }
 
@@ -861,6 +866,18 @@ impl UnitRegistry {
             })
             .map(|entry| entry.name().to_string())
             .collect();
+        names.extend(
+            self.systems
+                .values()
+                .filter(|system| {
+                    system
+                        .units()
+                        .iter()
+                        .chain(system.preferred_units())
+                        .any(|unit| refers_to(unit, atom))
+                })
+                .map(|system| format!("system {}", system.name())),
+        );
         names.sort_unstable();
         names
     }
@@ -877,11 +894,9 @@ impl UnitRegistry {
     ///
     /// # Errors
     ///
-    /// Returns [`UnitError::RemovalBlocked`] if registered units depend on it: derived units
-    /// that expand to it, or point units measured on it. `dependents` lists their names, sorted.
-    /// Returns [`UnitError::RemovalBlocked`] if registered units depend on it: derived units
-    /// that expand to it, point units measured on it, or base units of compound dimensions
-    /// that rely on it. `dependents` lists their names, sorted.
+    /// Returns [`UnitError::RemovalBlocked`] if registered units or systems depend on it:
+    /// derived units that expand to it, point units measured on it, base units of compound
+    /// dimensions that rely on it, or systems that use it. `dependents` lists their names, sorted.
     pub fn remove(&mut self, ident: &str) -> Result<Option<Unit>, UnitError> {
         let Some(entry) = self.find_entry(ident) else {
             return Ok(None);
@@ -911,6 +926,82 @@ impl UnitRegistry {
                 .retain(|(stem, _), _| stem != &atom.id);
         }
         Ok(Some(entry.to_unit()))
+    }
+}
+
+/// The first unit in `units` whose dimension equals an earlier one's, with that earlier unit.
+fn first_shared_dimension(units: &[DeltaUnit]) -> Option<(&DeltaUnit, &DeltaUnit)> {
+    let mut seen: HashMap<&Dimension, &DeltaUnit> = HashMap::new();
+    units.iter().find_map(|unit| {
+        seen.insert(unit.dimension(), unit)
+            .map(|earlier| (unit, earlier))
+    })
+}
+
+// ---- systems ----
+impl UnitRegistry {
+    /// Adds `system`, which [`system`](Self::system) then finds by its name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnitError::InvalidName`] if the system's name is not an identifier.
+    /// Returns [`UnitError::DuplicateName`] if a system with that name exists.
+    /// Returns [`UnitError::CrossRegistry`] if one of its units comes from another registry.
+    /// Returns [`UnitError::InvalidSystemUnit`] if one of its units has a dimension that is not
+    /// irreducible (`m/s`).
+    /// Returns [`UnitError::DuplicateSystemUnit`] if two of its units share an axis, or two of
+    /// its preferred units a dimension.
+    pub fn add_system(&mut self, system: System) -> Result<(), UnitError> {
+        validate_ident(system.name())?;
+        if self.systems.contains_key(system.name()) {
+            return Err(UnitError::DuplicateName {
+                name: system.name().into(),
+                registry: self.name().into(),
+            });
+        }
+        for unit in system.units().iter().chain(system.preferred_units()) {
+            self.validate_registry(unit)?;
+        }
+        for unit in system.units() {
+            if !unit.dimension().is_irreducible() {
+                return Err(UnitError::InvalidSystemUnit {
+                    system: system.name().into(),
+                    unit: unit.to_string(),
+                });
+            }
+        }
+        for units in [system.units(), system.preferred_units()] {
+            if let Some((unit, existing)) = first_shared_dimension(units) {
+                return Err(UnitError::DuplicateSystemUnit {
+                    system: system.name().into(),
+                    unit: unit.to_string(),
+                    existing: existing.to_string(),
+                });
+            }
+        }
+        self.systems.insert(system.name().into(), system);
+        Ok(())
+    }
+
+    pub fn system(&self, name: &str) -> Option<&System> {
+        self.systems.get(name)
+    }
+
+    pub fn default_system(&self) -> Option<&System> {
+        self.default_system
+            .as_deref()
+            .and_then(|name| self.systems.get(name))
+    }
+
+    pub fn set_default_system(&mut self, name: &str) -> Result<(), UnitError> {
+        if !self.systems.contains_key(name) {
+            return Err(UnitError::UnknownSystem {
+                name: name.into(),
+                registry: self.name().into(),
+            });
+        }
+        self.default_system = Some(name.into());
+        Ok(())
     }
 }
 
@@ -1940,6 +2031,161 @@ mod tests {
         fn none_for_unknown() {
             let ureg = mks_registry();
             assert!(ureg.get("unknown").is_none());
+        }
+    }
+
+    mod systems {
+        use super::*;
+        use crate::System;
+        use crate::test_utils::parse_delta;
+
+        /// A registry with base units `m`, `kg` and `s`, the prefixes kilo and centi, and the
+        /// derived units `N`, `dyn` and `ft`.
+        fn registry() -> UnitRegistry {
+            let mut dims = DimRegistry::new("test-reg");
+            let length = dims.add_base("length", None).unwrap();
+            let mass = dims.add_base("mass", None).unwrap();
+            let time = dims.add_base("time", None).unwrap();
+            let mut ureg = UnitRegistry::new("test-ureg", dims);
+            ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
+            ureg.add_prefix("centi", "c", 1e-2, "si").unwrap();
+            ureg.add_base(BaseDef::new("meter", "m", &length).prefixes(&["si"]))
+                .unwrap();
+            ureg.add_base(
+                BaseDef::new("gram", "g", &mass)
+                    .prefixes(&["si"])
+                    .prefixed("kilo"),
+            )
+            .unwrap();
+            ureg.add_base(BaseDef::new("second", "s", &time)).unwrap();
+            for (name, symbol, definition) in [
+                ("newton", "N", "kg m / s^2"),
+                ("dyne", "dyn", "1e-5 N"),
+                ("foot", "ft", "0.3048 m"),
+            ] {
+                ureg.add_derived(DerivedDef::from_expr(name, symbol, definition))
+                    .unwrap();
+            }
+            ureg
+        }
+
+        fn cgs(ureg: &UnitRegistry) -> System {
+            System::new("CGS")
+                .unit(&parse_delta(ureg, "cm"))
+                .unit(&parse_delta(ureg, "g"))
+                .preferred(&parse_delta(ureg, "dyn"))
+        }
+
+        #[test]
+        fn finds_an_added_system_by_name() {
+            let mut ureg = registry();
+            ureg.add_system(cgs(&ureg)).unwrap();
+            assert_eq!(ureg.system("CGS").unwrap().units().len(), 2);
+            assert!(ureg.system("SI").is_none());
+        }
+
+        #[test]
+        fn has_no_default_until_one_is_set() {
+            let mut ureg = registry();
+            ureg.add_system(cgs(&ureg)).unwrap();
+            assert!(ureg.default_system().is_none());
+            ureg.set_default_system("CGS").unwrap();
+            assert_eq!(ureg.default_system().unwrap().name(), "CGS");
+        }
+
+        #[test]
+        fn rejects_unknown_default() {
+            let mut ureg = registry();
+            let actual = ureg.set_default_system("SI").unwrap_err();
+            let expected = UnitError::UnknownSystem {
+                name: "SI".into(),
+                registry: "test-ureg".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        #[test]
+        fn rejects_duplicate_name() {
+            let mut ureg = registry();
+            ureg.add_system(cgs(&ureg)).unwrap();
+            let actual = ureg.add_system(System::new("CGS")).unwrap_err();
+            let expected = UnitError::DuplicateName {
+                name: "CGS".into(),
+                registry: "test-ureg".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        #[test]
+        fn rejects_unit_of_a_dimension_that_is_not_irreducible() {
+            let mut ureg = registry();
+            let system = System::new("odd").unit(&parse_delta(&ureg, "m/s"));
+            let actual = ureg.add_system(system).unwrap_err();
+            let expected = UnitError::InvalidSystemUnit {
+                system: "odd".into(),
+                unit: "m/s".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        #[test]
+        fn rejects_two_units_for_one_axis() {
+            let mut ureg = registry();
+            let system = System::new("odd")
+                .unit(&parse_delta(&ureg, "cm"))
+                .unit(&parse_delta(&ureg, "ft"));
+            let actual = ureg.add_system(system).unwrap_err();
+            let expected = UnitError::DuplicateSystemUnit {
+                system: "odd".into(),
+                unit: "ft".into(),
+                existing: "cm".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        #[test]
+        fn rejects_two_preferred_units_for_one_dimension() {
+            let mut ureg = registry();
+            let system = System::new("odd")
+                .preferred(&parse_delta(&ureg, "N"))
+                .preferred(&parse_delta(&ureg, "dyn"));
+            let actual = ureg.add_system(system).unwrap_err();
+            let expected = UnitError::DuplicateSystemUnit {
+                system: "odd".into(),
+                unit: "dyn".into(),
+                existing: "N".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        #[test]
+        fn rejects_unit_from_another_registry() {
+            let mut ureg = registry();
+            let other = registry();
+            let system = System::new("CGS").unit(&parse_delta(&other, "cm"));
+            let actual = ureg.add_system(system).unwrap_err();
+            assert!(
+                matches!(actual, UnitError::CrossRegistry { .. }),
+                "{actual:?}"
+            );
+        }
+
+        #[test]
+        fn blocks_removing_a_unit_a_system_uses() {
+            let mut dims = DimRegistry::new("test-reg");
+            let length = dims.add_base("length", None).unwrap();
+            let mut ureg = UnitRegistry::new("test-ureg", dims);
+            ureg.add_prefix("centi", "c", 1e-2, "si").unwrap();
+            ureg.add_base(BaseDef::new("meter", "m", &length).prefixes(&["si"]))
+                .unwrap();
+            let system = System::new("CGS").unit(&parse_delta(&ureg, "cm"));
+            ureg.add_system(system).unwrap();
+            let actual = ureg.remove("m").unwrap_err();
+            let expected = UnitError::RemovalBlocked {
+                name: "meter".into(),
+                dependents: vec!["system CGS".into()],
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
         }
     }
 

@@ -326,6 +326,34 @@ pub(crate) fn errors_match(actual: &UnitError, expected: &UnitError) -> bool {
                     && registry == expected_registry
             }
             (
+                UnitError::InvalidSystemUnit { system, unit },
+                UnitError::InvalidSystemUnit {
+                    system: expected_system,
+                    unit: expected_unit,
+                },
+            ) => system == expected_system && unit == expected_unit,
+            (
+                UnitError::DuplicateSystemUnit {
+                    system,
+                    unit,
+                    existing,
+                },
+                UnitError::DuplicateSystemUnit {
+                    system: expected_system,
+                    unit: expected_unit,
+                    existing: expected_existing,
+                },
+            ) => {
+                system == expected_system && unit == expected_unit && existing == expected_existing
+            }
+            (
+                UnitError::UnknownSystem { name, registry },
+                UnitError::UnknownSystem {
+                    name: expected_name,
+                    registry: expected_registry,
+                },
+            ) => name == expected_name && registry == expected_registry,
+            (
                 UnitError::NonFiniteOffset {
                     name,
                     registry,

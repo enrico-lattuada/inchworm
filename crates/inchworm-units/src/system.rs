@@ -10,6 +10,10 @@ use crate::{DeltaUnit, UnitError};
 /// A system never changes the registry's base units; it only chooses how to express a unit.
 /// Axes it does not override keep their base unit, so a system may be partial (CGS keeps the
 /// ampere).
+///
+/// The builder accepts any units; [`UnitRegistry::add_system`](crate::UnitRegistry::add_system)
+/// checks them (one unit per axis, of an irreducible dimension; one preferred unit per
+/// dimension).
 #[derive(Debug, Clone)]
 pub struct System {
     name: Box<str>,

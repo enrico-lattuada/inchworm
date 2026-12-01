@@ -105,6 +105,23 @@ pub enum UnitError {
         registry: String,
     },
 
+    /// A unit of system `system`, `unit`, does not have an irreducible dimension, so it is not
+    /// the unit of one axis.
+    #[error("unit `{unit}` of system `{system}` does not have an irreducible dimension")]
+    InvalidSystemUnit { system: String, unit: String },
+
+    /// Two units of system `system` share an axis, or two of its preferred units a dimension.
+    #[error("units `{unit}` and `{existing}` of system `{system}` have the same dimension")]
+    DuplicateSystemUnit {
+        system: String,
+        unit: String,
+        existing: String,
+    },
+
+    /// No system named `name` in `registry`.
+    #[error("unknown system `{name}` in registry `{registry}`")]
+    UnknownSystem { name: String, registry: String },
+
     /// `name`'s offset is NaN or infinite. A point unit's offset is the reading
     /// of its zero in `delta` units, so it must be a finite number.
     #[error("point unit `{name}`'s offset (`{offset}`) in registry `{registry}` must be finite")]
