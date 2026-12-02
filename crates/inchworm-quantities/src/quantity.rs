@@ -4,7 +4,10 @@ use inchworm_units::{System, Unit};
 use crate::{compat::effective_policy, error::QuantityError, magnitude::Magnitude};
 
 /// A magnitude in a unit: `5 km`, `20 °C`.
-#[derive(Debug, Clone)]
+///
+/// Equality (`==`) is structural: the same magnitude in the same unit (so, `1 km != 1000 m`).
+/// Compare physically with [`is_close`](Self::is_close) or [`physical_cmp`](Self::physical_cmp).
+#[derive(Debug, Clone, PartialEq)]
 pub struct Quantity<M> {
     magnitude: M,
     unit: Unit,
@@ -33,7 +36,7 @@ impl<M> Quantity<M> {
 // ---- conversion ----
 impl<M: Magnitude> Quantity<M> {
     /// `self`'s magnitude converted to `target`.
-    fn magnitude_in(
+    pub(crate) fn magnitude_in(
         &self,
         target: &Unit,
         policy: &CompatPolicy,

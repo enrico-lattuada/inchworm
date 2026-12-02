@@ -6,6 +6,7 @@
 //! Re-exports `inchworm-dimensions` as [`dimensions`] and `inchworm-units` as [`units`].
 #![forbid(unsafe_code)]
 
+mod cmp;
 mod compat;
 mod error;
 mod magnitude;
