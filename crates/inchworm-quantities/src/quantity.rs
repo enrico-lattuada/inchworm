@@ -1,5 +1,5 @@
 use inchworm_dimensions::CompatPolicy;
-use inchworm_units::{System, Unit};
+use inchworm_units::{DeltaUnit, System, Unit};
 
 use crate::{compat::effective_policy, error::QuantityError, magnitude::Magnitude};
 
@@ -218,6 +218,31 @@ impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> Quantity<M> {
                 ))
             }
         }
+    }
+}
+
+impl<M: Clone> Quantity<M> {
+    /// Multiplies the unit by `unit`, keeping the magnitude: `2 m` times `s` is `2 m·s`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QuantityError::Unit`] if the units cannot be multiplied: `self` is a reading
+    /// in a point unit (wrapping [`NotComposable`](inchworm_units::UnitError::NotComposable)),
+    /// they come from different registries, or an exponent overflows.
+    pub fn try_mul_unit(&self, unit: &DeltaUnit) -> Result<Self, QuantityError> {
+        let unit = self.unit().try_mul(&Unit::Delta(unit.clone()))?;
+        Ok(Self::new(self.magnitude().clone(), unit))
+    }
+
+    /// Divides the unit by `unit`, keeping the magnitude: `6 m` divided by `s` is `6 m/s`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QuantityError::Unit`] if the units cannot be divided, for the same reasons as
+    /// [`try_mul_unit`](Self::try_mul_unit).
+    pub fn try_div_unit(&self, unit: &DeltaUnit) -> Result<Self, QuantityError> {
+        let unit = self.unit().try_div(&Unit::Delta(unit.clone()))?;
+        Ok(Self::new(self.magnitude().clone(), unit))
     }
 }
 
@@ -727,6 +752,46 @@ mod tests {
                 matches!(err, QuantityError::DifferenceMinusReading { .. }),
                 "{err:?}"
             );
+        }
+    }
+
+    mod try_mul_unit {
+        use super::*;
+
+        #[test]
+        fn multiplies_the_unit_and_keeps_the_magnitude() {
+            let ureg = test_registry();
+            let product = Quantity::new(2.0, unit(&ureg, "m"))
+                .try_mul_unit(&delta(&ureg, "s"))
+                .unwrap();
+            assert_close(*product.magnitude(), 2.0);
+            assert_eq!(product.unit(), &unit(&ureg, "m s"));
+        }
+
+        #[test]
+        fn rejects_readings() {
+            let ureg = test_registry();
+            let err = Quantity::new(20.0, unit(&ureg, "degC"))
+                .try_mul_unit(&delta(&ureg, "s"))
+                .unwrap_err();
+            assert!(
+                matches!(err, QuantityError::Unit(UnitError::NotComposable { .. })),
+                "{err:?}"
+            );
+        }
+    }
+
+    mod try_div_unit {
+        use super::*;
+
+        #[test]
+        fn divides_the_unit_and_keeps_the_magnitude() {
+            let ureg = test_registry();
+            let ratio = Quantity::new(6.0, unit(&ureg, "m"))
+                .try_div_unit(&delta(&ureg, "s"))
+                .unwrap();
+            assert_close(*ratio.magnitude(), 6.0);
+            assert_eq!(ratio.unit(), &unit(&ureg, "m/s"));
         }
     }
 

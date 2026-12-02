@@ -15,7 +15,7 @@ impl<M: Magnitude> Quantity<M> {
     /// `None` if they are not comparable: of different kinds (a reading and a difference),
     /// of dimensions that are not fully compatible (torque and energy, whatever the
     /// [compatibility policy](crate::CompatPolicy)), or if a magnitude does not order (NaN).
-    /// Values that differ only by rounding are not `Equal`; see [`is_close`](Self::is_close),
+    /// Values that differ only by rounding are not `Equal`; see [`is_close`](Self::is_close).
     pub fn physical_cmp(&self, other: &Self) -> Option<Ordering>
     where
         M::Output: PartialOrd,

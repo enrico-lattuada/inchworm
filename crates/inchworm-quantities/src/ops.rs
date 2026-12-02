@@ -2,6 +2,7 @@
 //! with its error message.
 
 use crate::{Magnitude, Quantity};
+use inchworm_units::DeltaUnit;
 
 /// Implements `$trait` for the four owned/borrowed combinations of quantity operands,
 /// delegating to `Quantity::$try_method` and panicking with its error message.
@@ -49,6 +50,51 @@ macro_rules! impl_quantity_op {
     };
 }
 
+macro_rules! impl_unit_op {
+    ($trait:ident, $method:ident, $try_method:ident) => {
+        #[doc = concat!("Delegates to [`Quantity::", stringify!($try_method), "`].")]
+        ///
+        /// # Panics
+        ///
+        /// Panics with the error message if the quantity is a reading in a point unit, or the
+        /// units cannot be combined.
+        impl<M: Clone> std::ops::$trait<&DeltaUnit> for &Quantity<M> {
+            type Output = Quantity<M>;
+            #[track_caller]
+            fn $method(self, rhs: &DeltaUnit) -> Self::Output {
+                self.$try_method(rhs).unwrap_or_else(|e| panic!("{e}"))
+            }
+        }
+
+        /// Delegates to the impl for a borrowed quantity and unit; panics under the same conditions.
+        impl<M: Clone> std::ops::$trait<&DeltaUnit> for Quantity<M> {
+            type Output = Quantity<M>;
+            #[track_caller]
+            fn $method(self, rhs: &DeltaUnit) -> Self::Output {
+                std::ops::$trait::$method(&self, rhs)
+            }
+        }
+
+        /// Delegates to the impl for a borrowed quantity and unit; panics under the same conditions.
+        impl<M: Clone> std::ops::$trait<DeltaUnit> for &Quantity<M> {
+            type Output = Quantity<M>;
+            #[track_caller]
+            fn $method(self, rhs: DeltaUnit) -> Self::Output {
+                std::ops::$trait::$method(self, &rhs)
+            }
+        }
+
+        /// Delegates to the impl for a borrowed quantity and unit; panics under the same conditions.
+        impl<M: Clone> std::ops::$trait<DeltaUnit> for Quantity<M> {
+            type Output = Quantity<M>;
+            #[track_caller]
+            fn $method(self, rhs: DeltaUnit) -> Self::Output {
+                std::ops::$trait::$method(&self, &rhs)
+            }
+        }
+    };
+}
+
 impl_quantity_op!(
     Add,
     add,
@@ -64,11 +110,17 @@ impl_quantity_op!(
 impl_quantity_op!(Mul, mul, try_mul, std::ops::Mul<Output = M> + Clone);
 impl_quantity_op!(Div, div, try_div, std::ops::Div<Output = M> + Clone);
 
-/// Delegates to [`Quantity::try_add`].
+impl_unit_op!(Mul, mul, try_mul_unit);
+impl_unit_op!(Div, div, try_div_unit);
+
+/// `self += rhs`: adds `rhs`, converted to `self`'s unit, in place. Delegates to
+/// [`Quantity::try_add`].
 ///
 /// # Panics
 ///
-/// ...
+/// Panics with the error message if `rhs` cannot be converted to `self`'s unit (incompatible
+/// dimensions, or partially compatible ones the effective policy does not permit), or if both
+/// quantities are readings.
 impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::AddAssign
     for Quantity<M>
 {
@@ -78,11 +130,8 @@ impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::Add
     }
 }
 
-/// Delegates to [`Quantity::try_add`].
-///
-/// # Panics
-///
-/// ...
+/// As `self += rhs` with an owned `rhs`, without consuming it. Delegates to
+/// [`Quantity::try_add`]; panics under the same conditions.
 impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::AddAssign<&Quantity<M>>
     for Quantity<M>
 {
@@ -92,11 +141,14 @@ impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::Add
     }
 }
 
-/// Delegates to [`Quantity::try_sub`].
+/// `self -= rhs`: subtracts `rhs`, converted to `self`'s unit, in place. Delegates to
+/// [`Quantity::try_sub`].
 ///
 /// # Panics
 ///
-/// ...
+/// Panics with the error message if `rhs` cannot be converted to `self`'s unit (incompatible
+/// dimensions, or partially compatible ones the effective policy does not permit), or if
+/// `self` is a difference and `rhs` a reading.
 impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> std::ops::SubAssign
     for Quantity<M>
 {
@@ -106,11 +158,8 @@ impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> std::ops::Sub
     }
 }
 
-/// Delegates to [`Quantity::try_sub`].
-///
-/// # Panics
-///
-/// ...
+/// As `self -= rhs` with an owned `rhs`, without consuming it. Delegates to
+/// [`Quantity::try_sub`]; panics under the same conditions.
 impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> std::ops::SubAssign<&Quantity<M>>
     for Quantity<M>
 {
@@ -470,6 +519,43 @@ mod tests {
             let ureg = test_registry();
             let mut reading = Quantity::new(20.0, unit(&ureg, "degC"));
             reading *= 2.0;
+        }
+    }
+
+    mod unit_operators {
+        use super::*;
+        use inchworm_units::Unit;
+
+        fn delta(ureg: &inchworm_units::UnitRegistry, expr: &str) -> DeltaUnit {
+            let Unit::Delta(delta) = unit(ureg, expr) else {
+                panic!("{expr} is not a delta unit")
+            };
+            delta
+        }
+
+        #[test]
+        fn multiply_and_divide_the_unit() {
+            let ureg = test_registry();
+            let q = Quantity::new(2.0, unit(&ureg, "m"));
+            let s = delta(&ureg, "s");
+            let cases = [
+                (&q * &s, "m s"),
+                (q.clone() * s.clone(), "m s"),
+                (&q / &s, "m/s"),
+                (q.clone() / s.clone(), "m/s"),
+            ];
+            for (result, expected) in cases {
+                assert_close(*result.magnitude(), 2.0);
+                assert_eq!(result.unit(), &unit(&ureg, expected));
+            }
+        }
+
+        #[test]
+        #[should_panic(expected = "cannot be multiplied, divided, or raised to a power")]
+        fn multiplying_a_reading_panics() {
+            let ureg = test_registry();
+            let reading = Quantity::new(20.0, unit(&ureg, "degC"));
+            let _ = &reading * &delta(&ureg, "s");
         }
     }
 }
