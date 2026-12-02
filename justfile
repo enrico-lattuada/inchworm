@@ -30,6 +30,7 @@ doc:
 
 # Check dependencies' licenses, advisories, bans and sources.
 deny:
+    cargo deny fetch
     cargo deny check
 
 # Check that the pinned toolchain equals the MSRV (workspace rust-version).
