@@ -64,6 +64,62 @@ impl_quantity_op!(
 impl_quantity_op!(Mul, mul, try_mul, std::ops::Mul<Output = M> + Clone);
 impl_quantity_op!(Div, div, try_div, std::ops::Div<Output = M> + Clone);
 
+/// Delegates to [`Quantity::try_add`].
+///
+/// # Panics
+///
+/// ...
+impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::AddAssign
+    for Quantity<M>
+{
+    #[track_caller]
+    fn add_assign(&mut self, rhs: Self) {
+        *self = self.try_add(&rhs).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// Delegates to [`Quantity::try_add`].
+///
+/// # Panics
+///
+/// ...
+impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::AddAssign<&Quantity<M>>
+    for Quantity<M>
+{
+    #[track_caller]
+    fn add_assign(&mut self, rhs: &Quantity<M>) {
+        *self = self.try_add(rhs).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// Delegates to [`Quantity::try_sub`].
+///
+/// # Panics
+///
+/// ...
+impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> std::ops::SubAssign
+    for Quantity<M>
+{
+    #[track_caller]
+    fn sub_assign(&mut self, rhs: Self) {
+        *self = self.try_sub(&rhs).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// Delegates to [`Quantity::try_sub`].
+///
+/// # Panics
+///
+/// ...
+impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> std::ops::SubAssign<&Quantity<M>>
+    for Quantity<M>
+{
+    #[track_caller]
+    fn sub_assign(&mut self, rhs: &Self) {
+        *self = self.try_sub(rhs).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
 /// Delegates to [`Quantity::try_mul_scalar`].
 ///
 /// # Panics
@@ -87,6 +143,18 @@ impl<M: std::ops::Mul<f64, Output = M> + Clone> std::ops::Mul<f64> for &Quantity
     #[track_caller]
     fn mul(self, rhs: f64) -> Self::Output {
         self.try_mul_scalar(rhs).unwrap_or_else(|e| panic!("{e}"))
+    }
+}
+
+/// Delegates to [`Quantity::try_mul_scalar`].
+///
+/// # Panics
+///
+/// Panics with the error message if the quantity is a reading in a point unit.
+impl<M: std::ops::Mul<f64, Output = M> + Clone> std::ops::MulAssign<f64> for Quantity<M> {
+    #[track_caller]
+    fn mul_assign(&mut self, rhs: f64) {
+        *self = self.try_mul_scalar(rhs).unwrap_or_else(|e| panic!("{e}"));
     }
 }
 
@@ -173,6 +241,18 @@ impl<M: std::ops::Div<f64, Output = M> + Clone> std::ops::Div<f64> for &Quantity
     #[track_caller]
     fn div(self, rhs: f64) -> Self::Output {
         self.try_div_scalar(rhs).unwrap_or_else(|e| panic!("{e}"))
+    }
+}
+
+/// Delegates to [`Quantity::try_div_scalar`].
+///
+/// # Panics
+///
+/// Panics with the error message if the quantity is a reading in a point unit.
+impl<M: std::ops::Div<f64, Output = M> + Clone> std::ops::DivAssign<f64> for Quantity<M> {
+    #[track_caller]
+    fn div_assign(&mut self, rhs: f64) {
+        *self = self.try_div_scalar(rhs).unwrap_or_else(|e| panic!("{e}"));
     }
 }
 
@@ -321,5 +401,75 @@ mod tests {
         let ratio = 3.0 / &quantity;
         assert_close(*ratio.magnitude(), 1.5);
         assert_eq!(ratio.unit(), &unit(&ureg, "1/s"));
+    }
+
+    mod assign {
+        use super::*;
+
+        #[test]
+        fn add_assign_matches_add() {
+            let ureg = test_registry();
+            let b = Quantity::new(500.0, unit(&ureg, "m"));
+            let mut owned = Quantity::new(1.0, unit(&ureg, "km"));
+            let mut borrowed = owned.clone();
+            let expected = &owned + &b;
+            owned += b.clone();
+            borrowed += &b;
+            for sum in [owned, borrowed] {
+                assert_close(*sum.magnitude(), *expected.magnitude());
+                assert_eq!(sum.unit(), expected.unit());
+            }
+        }
+
+        #[test]
+        fn sub_assign_matches_sub() {
+            let ureg = test_registry();
+            let b = Quantity::new(500.0, unit(&ureg, "m"));
+            let mut owned = Quantity::new(1.0, unit(&ureg, "km"));
+            let mut borrowed = owned.clone();
+            let expected = &owned - &b;
+            owned -= b.clone();
+            borrowed -= &b;
+            for difference in [owned, borrowed] {
+                assert_close(*difference.magnitude(), *expected.magnitude());
+                assert_eq!(difference.unit(), expected.unit());
+            }
+        }
+
+        #[test]
+        fn scales_in_place() {
+            let ureg = test_registry();
+            let mut q = Quantity::new(2.0, unit(&ureg, "m"));
+            q *= 3.0;
+            assert_close(*q.magnitude(), 6.0);
+            q /= 4.0;
+            assert_close(*q.magnitude(), 1.5);
+            assert_eq!(q.unit(), &unit(&ureg, "m"));
+        }
+
+        #[test]
+        fn adding_a_difference_to_a_reading_keeps_a_reading() {
+            let ureg = test_registry();
+            let mut reading = Quantity::new(20.0, unit(&ureg, "degC"));
+            reading += Quantity::new(9.0, unit(&ureg, "delta_degF"));
+            assert_close(*reading.magnitude(), 25.0);
+            assert_eq!(reading.unit(), &unit(&ureg, "degC"));
+        }
+
+        #[test]
+        #[should_panic(expected = "cannot add two readings")]
+        fn adding_two_readings_panics() {
+            let ureg = test_registry();
+            let mut reading = Quantity::new(20.0, unit(&ureg, "degC"));
+            reading += Quantity::new(10.0, unit(&ureg, "degC"));
+        }
+
+        #[test]
+        #[should_panic(expected = "cannot scale a reading")]
+        fn scaling_a_reading_panics() {
+            let ureg = test_registry();
+            let mut reading = Quantity::new(20.0, unit(&ureg, "degC"));
+            reading *= 2.0;
+        }
     }
 }
