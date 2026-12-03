@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "inchworm-core"
+requires-python = ">=3.11"
+dynamic = ["version"]
+description = "Private compiled core of inchworm-dimensions, -units and -quantities. Do not depend on it directly: its API may change in any release."
+license = "MIT OR Apache-2.0"
+
+[tool.maturin]
+module-name = "inchworm_core"
+features = ["pyo3/abi3-py311"]

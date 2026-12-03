@@ -1,0 +1,16 @@
+[package]
+name = "inchworm-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "inchworm_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+inchworm-dimensions = { workspace = true, features = ["toml"] }
+pyo3 = { workspace = true, features = ["extension-module"] }
