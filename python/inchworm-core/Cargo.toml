@@ -10,7 +10,13 @@ publish = false
 [lib]
 name = "inchworm_core"
 crate-type = ["cdylib"]
+# An extension module is loaded by Python; a test binary would have no interpreter to link.
+test = false
+doctest = false
 
 [dependencies]
 inchworm-dimensions = { workspace = true, features = ["toml"] }
 pyo3 = { workspace = true, features = ["extension-module"] }
+
+[build-dependencies]
+pyo3-build-config = { workspace = true }

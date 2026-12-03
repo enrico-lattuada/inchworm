@@ -3,9 +3,30 @@
 
 use pyo3::prelude::*;
 
+mod dimensions;
+
 /// The compiled core module.
 #[pymodule]
 fn inchworm_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    add_submodule(m, "dimensions", dimensions::register)?;
     Ok(())
+}
+
+/// Adds the submodule `name`, filled by `register`, and makes it importable as
+/// `inchworm_core.<name>`: Python finds extension submodules only through `sys.modules`.
+fn add_submodule(
+    parent: &Bound<'_, PyModule>,
+    name: &str,
+    register: fn(&Bound<'_, PyModule>) -> PyResult<()>,
+) -> PyResult<()> {
+    let py = parent.py();
+    let module = PyModule::new(py, name)?;
+    register(&module)?;
+    parent.add_submodule(&module)?;
+    // "inchworm_core.<name>"
+    let qualified = format!("{}.{name}", env!("CARGO_CRATE_NAME"));
+    py.import("sys")?
+        .getattr("modules")?
+        .set_item(qualified, &module)
 }
