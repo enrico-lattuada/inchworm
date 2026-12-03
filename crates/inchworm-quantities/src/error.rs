@@ -18,6 +18,10 @@ pub enum QuantityError {
     #[error("cannot scale a reading (`{unit}`); convert it to a difference first")]
     ScaledReading { unit: String },
 
+    /// The text before the first whitespace, `text`, is not a magnitude of the requested type.
+    #[error("cannot read a magnitude from `{text}`")]
+    InvalidMagnitude { text: String },
+
     /// A unit operation failed: incompatible dimensions, a conversion out of range, ...
     /// See [`UnitError`](inchworm_units::UnitError) for detail.
     #[error(transparent)]

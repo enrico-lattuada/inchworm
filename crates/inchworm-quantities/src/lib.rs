@@ -11,6 +11,7 @@ mod compat;
 mod error;
 mod magnitude;
 mod ops;
+mod parse;
 mod quantity;
 #[cfg(test)]
 mod test_utils;
