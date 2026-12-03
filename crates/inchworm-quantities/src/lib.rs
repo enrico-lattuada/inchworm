@@ -8,6 +8,7 @@
 
 mod cmp;
 mod compat;
+mod display;
 mod error;
 mod magnitude;
 mod ops;
