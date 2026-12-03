@@ -1,5 +1,8 @@
 # Development entry points. Run `just --list` for an overview.
 
+# The Python environment: the active one, or the repository's .venv.
+venv := env_var_or_default("VIRTUAL_ENV", justfile_directory() / ".venv")
+
 # Format all files.
 fmt:
     cargo fmt --all
@@ -54,3 +57,7 @@ bench-save NAME:
 # Compare the benchmarks against the baseline named NAME
 bench-compare NAME:
     cargo bench -p inchworm-units -- --baseline {{NAME}}
+
+# Build the Python core extension and install it, editable, into the Python environment (the active one, or .venv).
+py-develop:
+    VIRTUAL_ENV="{{venv}}" uvx maturin develop --manifest-path python/inchworm-core/Cargo.toml --uv

@@ -106,6 +106,9 @@ exceptions = [
     # Each entry is the crate and version constraint, and its specific allow
     # list
     #{ allow = ["Zlib"], crate = "adler32" },
+    # A build dependency of PyO3 (via pyo3-build-config); the LLVM exception only widens
+    # Apache-2.0's permissions.
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
 ]
 
 # Some crates don't have (easily) machine readable licensing information,

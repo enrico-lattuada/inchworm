@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/inchworm-dimensions", "crates/inchworm-quantities", "crates/inchworm-units"]
+members = ["crates/inchworm-dimensions", "crates/inchworm-quantities", "crates/inchworm-units", "python/inchworm-core"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,3 +21,4 @@ toml = { version = "0.8" }
 tempfile = "3"
 criterion = "0.8.2"
 proptest = { version = "1.12", default-features = false, features = ["std"] }
+pyo3 = "0.30"
