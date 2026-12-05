@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
+    sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
 use inchworm_dimensions::{DimRegistry, Dimension, DimensionError, Exp};
@@ -179,7 +179,7 @@ pub struct UnitRegistry {
     id: UnitRegistryId,
     name: Box<str>,
     version: Box<str>,
-    dims: DimRegistry,
+    dims: Arc<DimRegistry>,
     entries: HashMap<Box<str>, Entry>,
     /// Every symbol and alias, mapped to its unit's name (both look-alike folded).
     by_ident: HashMap<Box<str>, Box<str>>,
@@ -193,14 +193,16 @@ pub struct UnitRegistry {
 
 // ---- instantiation ----
 impl UnitRegistry {
-    /// Creates an empty registry named `name`.
+    /// Creates an empty registry named `name`, on the dimensions of `dims`: every dimension
+    /// given to it later must come from `dims`.
     ///
-    /// It owns `dims`, and every dimension given to it later must come from `dims`.
-    pub fn new(name: &str, dims: DimRegistry) -> Self {
-        Self::new_with_meta(name, DEFAULT_REGISTRY_VERSION, dims)
+    /// `dims` is a [`DimRegistry`], moved in, or an `Arc<DimRegistry>` shared with other
+    /// owners; the registry only reads it.
+    pub fn new(name: &str, dims: impl Into<Arc<DimRegistry>>) -> Self {
+        Self::new_with_meta(name, DEFAULT_REGISTRY_VERSION, dims.into())
     }
 
-    pub(crate) fn new_with_meta(name: &str, version: &str, dims: DimRegistry) -> Self {
+    pub(crate) fn new_with_meta(name: &str, version: &str, dims: Arc<DimRegistry>) -> Self {
         Self {
             id: UnitRegistryId::next(),
             name: name.into(),
@@ -232,7 +234,7 @@ impl UnitRegistry {
     /// such as [`UnitError::DuplicateName`] or [`UnitError::UnknownUnit`]; a point unit's
     /// `delta` that is itself a point unit is [`UnitError::NotComposable`].
     #[cfg(feature = "toml")]
-    pub fn from_toml_str(src: &str, dims: DimRegistry) -> Result<Self, UnitError> {
+    pub fn from_toml_str(src: &str, dims: impl Into<Arc<DimRegistry>>) -> Result<Self, UnitError> {
         load_registry(src, dims)
     }
 
@@ -251,7 +253,10 @@ impl UnitRegistry {
     /// such as [`UnitError::DuplicateName`] or [`UnitError::UnknownUnit`]; a point unit's
     /// `delta` that is itself a point unit is [`UnitError::NotComposable`].
     #[cfg(feature = "toml")]
-    pub fn from_toml_file(path: &std::path::Path, dims: DimRegistry) -> Result<Self, UnitError> {
+    pub fn from_toml_file(
+        path: &std::path::Path,
+        dims: impl Into<Arc<DimRegistry>>,
+    ) -> Result<Self, UnitError> {
         let src = std::fs::read_to_string(path)
             .map_err(|e| UnitError::DefinitionFile(format!("{}: {e}", path.display())))?;
         load_registry(&src, dims)
@@ -277,6 +282,12 @@ impl UnitRegistry {
 
     /// The dimension registry this registry's units are built on.
     pub fn dims(&self) -> &DimRegistry {
+        &self.dims
+    }
+
+    /// The dimension registry this registry's units are built on, as the shared handle: clone
+    /// it to give another owner the same registry.
+    pub fn shared_dims(&self) -> &Arc<DimRegistry> {
         &self.dims
     }
 
@@ -2204,6 +2215,22 @@ mod tests {
             let unit = ureg.base_unit(&mass).unwrap();
             assert_eq!(unit.dimension(), &mass);
             assert_eq!(unit, crate::test_utils::parse_delta(&ureg, "N s^2 / m"));
+        }
+    }
+
+    mod shared_dims {
+        use super::*;
+
+        #[test]
+        fn shares_a_dimension_registry_given_as_an_arc() {
+            let mut dims = DimRegistry::new("test-reg");
+            dims.add_base("length", None).unwrap();
+            let dims = Arc::new(dims);
+            let mut ureg = UnitRegistry::new("test-ureg", Arc::clone(&dims));
+            assert!(Arc::ptr_eq(&dims, ureg.shared_dims()));
+            // A dimension taken from the shared handle belongs to the units' registry.
+            let length = dims.get("length").unwrap();
+            assert!(ureg.add_base(BaseDef::new("meter", "m", &length)).is_ok());
         }
     }
 

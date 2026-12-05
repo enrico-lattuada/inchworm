@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use inchworm_dimensions::__private::topological_order;
 use inchworm_dimensions::{DimRegistry, DimensionError};
@@ -272,9 +273,13 @@ fn dependency<'a>(
 }
 
 /// Builds a new registry, owning `dims`, from the definition file `src`.
-pub(crate) fn load_registry(src: &str, dims: DimRegistry) -> Result<UnitRegistry, UnitError> {
+pub(crate) fn load_registry(
+    src: &str,
+    dims: impl Into<Arc<DimRegistry>>,
+) -> Result<UnitRegistry, UnitError> {
     let file = parse_file(src)?;
-    let mut ureg = UnitRegistry::new_with_meta(&file.registry.name, &file.registry.version, dims);
+    let mut ureg =
+        UnitRegistry::new_with_meta(&file.registry.name, &file.registry.version, dims.into());
     for (family, prefixes) in &file.prefix {
         for (name, prefix) in prefixes {
             ureg.add_prefix(name, &prefix.symbol, prefix.factor, family)?;
