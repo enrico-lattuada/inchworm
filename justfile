@@ -61,3 +61,8 @@ bench-compare NAME:
 # Build the Python core extension and install it, editable, into the Python environment (the active one, or .venv).
 py-develop:
     VIRTUAL_ENV="{{venv}}" uvx maturin develop --manifest-path python/inchworm-core/Cargo.toml --uv
+
+# Build the Python core extension, then run the Python tests.
+py-test: py-develop
+    uv pip install --quiet --python "{{venv}}" pytest
+    "{{venv}}/bin/python" -m pytest python
