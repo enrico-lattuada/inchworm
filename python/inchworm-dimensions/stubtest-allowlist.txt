@@ -1,0 +1,4 @@
+# PyO3 fills Python's number slots, which also expose reflected methods (`__rmul__`, ...).
+# With a `Dimension` on the left, Python never calls them (the forward method handles it), so
+# the stubs declare only the forward operators.
+inchworm_dimensions.Dimension.__r(mul|truediv|pow)__

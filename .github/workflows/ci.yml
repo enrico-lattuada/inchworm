@@ -149,3 +149,6 @@ jobs:
 
       - name: 🧪 Build the extension and run the Python tests
         run: just py-test
+
+      - name: 🔍 Type-check and check the stub
+        run: just py-typecheck
