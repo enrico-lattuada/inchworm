@@ -7,6 +7,12 @@ repos:
   - id: check-merge-conflict
   - id: check-yaml
   - id: check-toml
+- repo: https://github.com/astral-sh/ruff-pre-commit
+  rev: v0.17.6
+  hooks:
+  - id: ruff-check
+    args: [--fix]
+  - id: ruff-format
 - repo: local
   hooks:
   - id: fmt-check

@@ -58,6 +58,15 @@ bench-save NAME:
 bench-compare NAME:
     cargo bench -p inchworm-units -- --baseline {{NAME}}
 
+# Format the Python files.
+py-fmt:
+    uvx ruff format python
+
+# Check the Python files' format, and lint them.
+py-lint:
+    uvx ruff format --check python
+    uvx ruff check python
+
 # Build the Python core extension and install it, editable, into the Python environment (the active one, or .venv).
 py-develop:
     VIRTUAL_ENV="{{venv}}" uvx maturin develop --manifest-path python/inchworm-core/Cargo.toml --uv
@@ -66,3 +75,6 @@ py-develop:
 py-test: py-develop
     uv pip install --quiet --python "{{venv}}" pytest
     "{{venv}}/bin/python" -m pytest python
+
+# Run all the Python checks: lint, build the extension, and run the tests.
+py-ci: py-lint py-test

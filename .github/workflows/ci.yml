@@ -127,3 +127,25 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --all-features --no-deps
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 📦 Rust cache
+        uses: Swatinem/rust-cache@v2.9.2
+        with:
+          shared-key: python
+
+      - name: 📦 Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: 📦 Install just
+        uses: extractions/setup-just@v4
+
+      - name: 🐍 Create the Python environment
+        run: uv venv --python 3.11
+
+      - name: 🧪 Build the extension and run the Python tests
+        run: just py-test
