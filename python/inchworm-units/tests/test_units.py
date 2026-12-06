@@ -58,4 +58,5 @@ def test_classes_are_the_core_classes():
 def test_types_report_the_public_package():
     assert Unit.__module__ == "inchworm_units"
     assert UnitError.__module__ == "inchworm_units"
+    assert UnitError.__name__ == "UnitError"
     assert issubclass(UnitError, ValueError)

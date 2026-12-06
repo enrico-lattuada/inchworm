@@ -4,16 +4,20 @@ use std::sync::Arc;
 
 use inchworm_dimensions::Exp;
 use inchworm_units::{Converter, Unit, UnitError, UnitRegistry};
-use pyo3::{create_exception, exceptions::PyValueError, prelude::*};
+use pyo3::{exceptions::PyValueError, prelude::*};
 
 use crate::dimensions::{PyDimRegistry, PyDimension};
 
-create_exception!(
-    inchworm_units,
-    PyUnitError,
-    PyValueError,
-    "A unit operation failed: an unknown unit, a parse error, incompatible dimensions, ..."
-);
+mod exceptions {
+    use pyo3::{create_exception, exceptions::PyValueError};
+    create_exception!(
+        inchworm_units,
+        UnitError,
+        PyValueError,
+        "A unit operation failed: an unknown unit, a parse error, incompatible dimensions, ..."
+    );
+}
+use exceptions::UnitError as PyUnitError;
 
 /// The Python exception for `err`.
 fn to_py(err: UnitError) -> PyErr {

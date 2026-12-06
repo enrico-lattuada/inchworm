@@ -3,23 +3,19 @@
 use std::sync::Arc;
 
 use inchworm_dimensions::{Compatibility, DimRegistry, Dimension, DimensionError, Exp};
-use pyo3::{create_exception, exceptions::PyValueError, prelude::*};
+use pyo3::{exceptions::PyValueError, prelude::*};
 
-/// Fills the `inchworm_core.dimensions` submodule.
-pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<PyDimension>()?;
-    m.add_class::<PyDimRegistry>()?;
-    m.add("DimensionError", m.py().get_type::<PyDimensionError>())?;
-    Ok(())
+mod exceptions {
+    use pyo3::{create_exception, exceptions::PyValueError};
+    create_exception!(
+        inchworm_dimensions, // module
+        DimensionError,      // RustName
+        PyValueError,        // Base
+        // doc
+        "A dimension operation failed: an unknown name, a parse error, a cycle, ..."
+    );
 }
-
-create_exception!(
-    inchworm_dimensions, // module
-    PyDimensionError,    // RustName
-    PyValueError,        // Base
-    // doc
-    "A dimension operation failed: an unknown name, a parse error, a cycle, ..."
-);
+use exceptions::DimensionError as PyDimensionError;
 
 /// The Python exception for `err`.
 fn to_py(err: DimensionError) -> PyErr {
@@ -126,4 +122,12 @@ impl PyDimRegistry {
             ))
         })
     }
+}
+
+/// Fills the `inchworm_core.dimensions` submodule.
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyDimension>()?;
+    m.add_class::<PyDimRegistry>()?;
+    m.add("DimensionError", m.py().get_type::<PyDimensionError>())?;
+    Ok(())
 }

@@ -56,6 +56,7 @@ def test_classes_are_the_core_classes():
 def test_types_report_the_public_package():
     assert Dimension.__module__ == "inchworm_dimensions"
     assert DimensionError.__module__ == "inchworm_dimensions"
+    assert DimensionError.__name__ == "DimensionError"
     assert issubclass(DimensionError, ValueError)
 
 
