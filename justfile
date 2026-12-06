@@ -70,7 +70,7 @@ py-lint:
 # Build the Python core extension and install it, editable, into the Python environment (the active one, or .venv).
 py-develop:
     VIRTUAL_ENV="{{venv}}" uvx maturin develop --manifest-path python/inchworm-core/Cargo.toml --uv
-    uv pip install --quiet --python "{{venv}}" -e python/inchworm-dimensions -e python/inchworm-units
+    uv pip install --quiet --python "{{venv}}" -e python/inchworm-dimensions -e python/inchworm-units -e python/inchworm-quantities
 
 # Build the Python core extension, then run the Python tests.
 py-test: py-develop
@@ -84,6 +84,8 @@ py-typecheck: py-develop
     "{{venv}}/bin/python" -m mypy.stubtest inchworm_dimensions --allowlist python/inchworm-dimensions/stubtest-allowlist.txt
     "{{venv}}/bin/python" -m mypy python/inchworm-units
     "{{venv}}/bin/python" -m mypy.stubtest inchworm_units --allowlist python/inchworm-units/stubtest-allowlist.txt
+    "{{venv}}/bin/python" -m mypy python/inchworm-quantities
+    "{{venv}}/bin/python" -m mypy.stubtest inchworm_quantities --allowlist python/inchworm-quantities/stubtest-allowlist.txt
 
 # Run all the Python checks: lint, build the extension, and run the tests.
 py-ci: py-lint py-test py-typecheck

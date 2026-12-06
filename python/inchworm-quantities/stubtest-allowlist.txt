@@ -1,0 +1,5 @@
+# PyO3 fills Python's number slots, which also expose reflected methods. `__radd__` and
+# `__rsub__` exist because `__add__` and `__sub__` do; with a `Quantity` on the left, Python
+# never calls them, so the stubs leave them out. `__rmul__` and `__rtruediv__` are real
+# (`2 * q`, `2 / q`) and declared.
+inchworm_quantities.Quantity.__r(add|sub)__
