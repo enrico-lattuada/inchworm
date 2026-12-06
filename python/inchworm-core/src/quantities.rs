@@ -121,7 +121,7 @@ impl PyQuantity {
         self.0.is_close(&other.0, rel_tol, abs_tol)
     }
 
-    /// -1, 0, or 1 as `self` is physucally less than, equal to, or greater than `other`; `None`
+    /// -1, 0, or 1 as `self` is physically less than, equal to, or greater than `other`; `None`
     /// when they do not compare (incompatible dimensions, a reading and a difference, NaN).
     fn physical_cmp(&self, other: &Self) -> Option<i8> {
         self.0.physical_cmp(&other.0).map(|cmp| match cmp {

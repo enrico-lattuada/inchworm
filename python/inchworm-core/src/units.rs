@@ -27,7 +27,7 @@ pub(crate) fn to_py(err: UnitError) -> PyErr {
     }
 }
 
-/// A unit. Made by a `UnitRegistry; combine units with `*`, `/`, and `**`.
+/// A unit. Made by a `UnitRegistry`; combine units with `*`, `/`, and `**`.
 #[pyclass(name = "Unit", module = "inchworm_units", frozen, eq, hash)]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct PyUnit(pub Unit);
@@ -100,7 +100,7 @@ impl PyConverter {
     }
 }
 
-/// A registry of named units, build on a `DimensionRegistry` that it shares.
+/// A registry of named units, built on a `DimensionRegistry` that it shares.
 #[pyclass(name = "UnitRegistry", module = "inchworm_units")]
 pub struct PyUnitRegistry(pub UnitRegistry);
 

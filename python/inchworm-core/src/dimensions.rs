@@ -103,7 +103,7 @@ impl PyCompatRule {
     }
 }
 
-/// Which partially compatible fimensions may be treated as compatible: a set of rules.
+/// Which partially compatible dimensions may be treated as compatible: a set of rules.
 /// `CompatPolicy()`, with no rules, is strict.
 #[pyclass(name = "CompatPolicy", module = "inchworm_dimensions", frozen)]
 pub struct PyCompatPolicy(pub CompatPolicy);
