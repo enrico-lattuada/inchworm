@@ -60,3 +60,9 @@ def test_types_report_the_public_package():
     assert UnitError.__module__ == "inchworm_units"
     assert UnitError.__name__ == "UnitError"
     assert issubclass(UnitError, ValueError)
+
+
+def test_dimension_errors_raise_dimension_error():
+    m = UnitRegistry.standard().parse("m")
+    with pytest.raises(DimensionError, match="overflow"):
+        (m**2**62) ** 2

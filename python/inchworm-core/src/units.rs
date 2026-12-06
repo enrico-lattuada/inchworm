@@ -20,8 +20,11 @@ mod exceptions {
 use exceptions::UnitError as PyUnitError;
 
 /// The Python exception for `err`.
-fn to_py(err: UnitError) -> PyErr {
-    PyUnitError::new_err(err.to_string())
+pub(crate) fn to_py(err: UnitError) -> PyErr {
+    match err {
+        UnitError::Dimension(err) => crate::dimensions::to_py(err),
+        err => PyUnitError::new_err(err.to_string()),
+    }
 }
 
 #[pyclass(name = "Unit", module = "inchworm_units", frozen, eq, hash)]

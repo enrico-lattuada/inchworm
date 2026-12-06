@@ -18,7 +18,7 @@ mod exceptions {
 use exceptions::DimensionError as PyDimensionError;
 
 /// The Python exception for `err`.
-fn to_py(err: DimensionError) -> PyErr {
+pub(crate) fn to_py(err: DimensionError) -> PyErr {
     PyDimensionError::new_err(err.to_string())
 }
 
