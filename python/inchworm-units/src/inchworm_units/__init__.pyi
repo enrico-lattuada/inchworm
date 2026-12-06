@@ -1,6 +1,6 @@
 from typing import final
 
-from inchworm_dimensions import Dimension, DimensionRegistry
+from inchworm_dimensions import CompatPolicy, Dimension, DimensionRegistry
 
 __all__ = ["Converter", "Unit", "UnitError", "UnitRegistry"]
 
@@ -15,7 +15,7 @@ class Unit:
     def __hash__(self) -> int: ...
     @property
     def dimension(self) -> Dimension: ...
-    def converter_to(self, target: Unit) -> Converter: ...
+    def converter_to(self, target: Unit, *, policy: CompatPolicy | None = None) -> Converter: ...
 
 @final
 class Converter:

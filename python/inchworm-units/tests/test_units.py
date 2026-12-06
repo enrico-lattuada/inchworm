@@ -2,7 +2,7 @@
 
 import pytest
 
-from inchworm_dimensions import DimensionError, DimensionRegistry
+from inchworm_dimensions import CompatPolicy, CompatRule, DimensionError, DimensionRegistry
 from inchworm_units import Unit, UnitError, UnitRegistry
 
 
@@ -66,3 +66,11 @@ def test_dimension_errors_raise_dimension_error():
     m = UnitRegistry.standard().parse("m")
     with pytest.raises(DimensionError, match="overflow"):
         (m**2**62) ** 2
+
+
+def test_converts_partially_compatible_units_only_under_a_policy(standard: UnitRegistry):
+    rad_per_s, per_s = standard.parse("rad/s"), standard.parse("1/s")
+    with pytest.raises(UnitError, match="partially compatible"):
+        rad_per_s.converter_to(per_s)
+    policy = CompatPolicy(CompatRule.pair(rad_per_s.dimension, per_s.dimension))
+    assert rad_per_s.converter_to(per_s, policy=policy).apply(2.0) == 2.0

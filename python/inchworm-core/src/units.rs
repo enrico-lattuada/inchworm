@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use inchworm_dimensions::Exp;
+use inchworm_dimensions::{CompatPolicy, Exp};
 use inchworm_units::{Converter, Unit, UnitError, UnitRegistry};
 use pyo3::{exceptions::PyValueError, prelude::*};
 
-use crate::dimensions::{PyDimRegistry, PyDimension};
+use crate::dimensions::{PyCompatPolicy, PyDimRegistry, PyDimension};
 
 mod exceptions {
     use pyo3::{create_exception, exceptions::PyValueError};
@@ -65,10 +65,18 @@ impl PyUnit {
         PyDimension(self.0.dimension().clone())
     }
 
-    /// The converter from `self` to `target`.
-    fn converter_to(&self, target: &Self) -> PyResult<PyConverter> {
+    /// The converter from `self` to `target`. Partially compatible units convert only if `policy`
+    /// permits them; strict by default.
+    #[pyo3(signature = (target, *, policy = None))]
+    fn converter_to(
+        &self,
+        target: &Self,
+        policy: Option<&PyCompatPolicy>,
+    ) -> PyResult<PyConverter> {
+        let strict = CompatPolicy::strict();
+        let policy = policy.map_or(&strict, |policy| &policy.0);
         self.0
-            .converter_to(&target.0)
+            .converter_to_with(&target.0, policy)
             .map(PyConverter)
             .map_err(to_py)
     }
