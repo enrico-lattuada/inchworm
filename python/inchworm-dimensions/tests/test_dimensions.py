@@ -2,7 +2,13 @@
 
 import pytest
 
-from inchworm_dimensions import Dimension, DimensionError, DimensionRegistry
+from inchworm_dimensions import (
+    CompatPolicy,
+    CompatRule,
+    Dimension,
+    DimensionError,
+    DimensionRegistry,
+)
 
 
 @pytest.fixture
@@ -58,6 +64,8 @@ def test_types_report_the_public_package():
     assert DimensionError.__module__ == "inchworm_dimensions"
     assert DimensionError.__name__ == "DimensionError"
     assert issubclass(DimensionError, ValueError)
+    assert CompatPolicy.__module__ == "inchworm_dimensions"
+    assert CompatRule.__module__ == "inchworm_dimensions"
 
 
 def test_standard_registry_has_the_isq_bases():
@@ -65,3 +73,28 @@ def test_standard_registry_has_the_isq_bases():
     assert standard.name == "standard"
     for name in ["length", "mass", "time", "electric_current", "temperature"]:
         assert standard.get(name) is not None, name
+
+
+def test_a_policy_permits_the_pairs_of_its_rules():
+    standard = DimensionRegistry.standard()
+    angular_velocity, frequency = standard.parse("angular_velocity"), standard.parse("frequency")
+    length, time = standard.parse("length"), standard.parse("time")
+    strict = CompatPolicy()
+    assert not strict.permits(angular_velocity, frequency)
+    assert strict.permits(frequency, standard.parse("1 / time"))
+
+    pair = strict.allow(CompatRule.pair(angular_velocity, frequency))
+    assert pair.permits(frequency, angular_velocity)
+    assert strict.rules == []
+    assert len(pair.rules) == 1
+    assert CompatPolicy(CompatRule.all_partial()).permits(angular_velocity, frequency)
+    assert not CompatPolicy(CompatRule.all_partial()).permits(length, time)
+
+
+def test_policy_reprs():
+    standard = DimensionRegistry.standard()
+    rule = CompatRule.pair(standard.parse("angular_velocity"), standard.parse("frequency"))
+    assert repr(rule) == "CompatRule.pair(Dimension('angular_velocity'), Dimension('frequency'))"
+    assert repr(CompatPolicy(rule, CompatRule.all_partial())) == (
+        f"CompatPolicy({rule!r}, CompatRule.all_partial())"
+    )

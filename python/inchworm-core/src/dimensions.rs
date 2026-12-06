@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use inchworm_dimensions::{Compatibility, DimRegistry, Dimension, DimensionError, Exp};
+use inchworm_dimensions::{
+    CompatPolicy, CompatRule, Compatibility, DimRegistry, Dimension, DimensionError, Exp,
+};
 use pyo3::{exceptions::PyValueError, prelude::*};
 
 mod exceptions {
@@ -65,6 +67,89 @@ impl PyDimension {
     }
 }
 
+/// One permission to treat partially compatible dimensions as compatible.
+#[pyclass(name = "CompatRule", module = "inchworm_dimensions", frozen)]
+pub struct PyCompatRule(pub CompatRule);
+
+/// The Python expression that builds `rule`.
+fn rule_repr(rule: &CompatRule) -> String {
+    match rule {
+        CompatRule::Pair(a, b) => {
+            format!("CompatRule.pair(Dimension('{a}'), Dimension('{b}'))")
+        }
+        CompatRule::AllPartial => "CompatRule.all_partial()".into(),
+        rule => format!("{rule:?}"),
+    }
+}
+
+#[pymethods]
+impl PyCompatRule {
+    /// Permits `a` and `b`, in either order. A pair that is not partially compatible permits
+    /// nothing.
+    #[staticmethod]
+    fn pair(a: &PyDimension, b: &PyDimension) -> Self {
+        Self(CompatRule::Pair(a.0.clone(), b.0.clone()))
+    }
+
+    /// Permits every partially compatible pair. Discouraged: it also mixes pairs never meant to
+    /// mix.
+    #[staticmethod]
+    fn all_partial() -> Self {
+        Self(CompatRule::AllPartial)
+    }
+
+    fn __repr__(&self) -> String {
+        rule_repr(&self.0)
+    }
+}
+
+/// Which partially compatible fimensions may be treated as compatible: a set of rules.
+/// `CompatPolicy()`, with no rules, is strict.
+#[pyclass(name = "CompatPolicy", module = "inchworm_dimensions", frozen)]
+pub struct PyCompatPolicy(pub CompatPolicy);
+
+#[pymethods]
+impl PyCompatPolicy {
+    #[new]
+    #[pyo3(signature = (*rules))]
+    fn new(rules: Vec<PyRef<'_, PyCompatRule>>) -> Self {
+        let mut policy = CompatPolicy::strict();
+        policy.extend(rules.iter().map(|rule| rule.0.clone()));
+        Self(policy)
+    }
+
+    /// This policy with `rule` added; `self` is unchanged.
+    fn allow(&self, rule: &PyCompatRule) -> Self {
+        Self(self.0.clone().allow(rule.0.clone()))
+    }
+
+    /// The rules, in the order they were added.
+    #[getter]
+    fn rules(&self) -> Vec<PyCompatRule> {
+        self.0
+            .rules()
+            .iter()
+            .map(|rule| PyCompatRule(rule.clone()))
+            .collect()
+    }
+
+    /// Whether `a` and `b` may be treated as compatible: always when fully compatible, never when
+    /// incompatible, and when partially compatible, if a rule permits them.
+    fn permits(&self, a: &PyDimension, b: &PyDimension) -> bool {
+        self.0.permits(&a.0, &b.0)
+    }
+
+    fn __repr__(&self) -> String {
+        let reprs = self
+            .0
+            .rules()
+            .iter()
+            .map(rule_repr)
+            .collect::<Vec<String>>();
+        format!("CompatPolicy({})", reprs.join(", "))
+    }
+}
+
 /// A registry of named dimensions. It can be shared with unit registries built on it, after which
 /// it no longer accepts new dimensions.
 #[pyclass(name = "DimensionRegistry", module = "inchworm_dimensions")]
@@ -77,16 +162,21 @@ impl PyDimRegistry {
         Self(Arc::new(DimRegistry::new(name)))
     }
 
+    /// A fresh copy of the standard dimensions: the ISQ bases, common named derived dimensions,
+    /// and plane and solid angle as dimensionless kinds.
     #[staticmethod]
     fn standard() -> Self {
         Self(Arc::new(DimRegistry::standard()))
     }
 
+    /// The registry's name.
     #[getter]
     fn name(&self) -> &str {
         self.0.name()
     }
 
+    /// Adds a base dimension, with an optional symbol, and returns it. Fails once a unit registry
+    /// shares this registry.
     #[pyo3(signature = (name, symbol=None))]
     fn add_base(&mut self, name: &str, symbol: Option<&str>) -> PyResult<PyDimension> {
         self.registry_mut()?
@@ -95,6 +185,8 @@ impl PyDimRegistry {
             .map_err(to_py)
     }
 
+    /// Adds a dimension defined by an expression of existing ones (`"length / time"`) and returns
+    /// it. Fails once a unit registry shares this registry.
     fn add_derived(&mut self, name: &str, definition: &str) -> PyResult<PyDimension> {
         self.registry_mut()?
             .add_derived_expr(name, definition)
@@ -102,10 +194,12 @@ impl PyDimRegistry {
             .map_err(to_py)
     }
 
+    /// The dimension an expression describes: `"mass * length / time^2"`.
     fn parse(&self, expr: &str) -> PyResult<PyDimension> {
         self.0.parse(expr).map(PyDimension).map_err(to_py)
     }
 
+    /// The dimension named `name`, or `None`.
     fn get(&self, name: &str) -> Option<PyDimension> {
         self.0.get(name).map(PyDimension)
     }
@@ -127,6 +221,8 @@ impl PyDimRegistry {
 /// Fills the `inchworm_core.dimensions` submodule.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyDimension>()?;
+    m.add_class::<PyCompatRule>()?;
+    m.add_class::<PyCompatPolicy>()?;
     m.add_class::<PyDimRegistry>()?;
     m.add("DimensionError", m.py().get_type::<PyDimensionError>())?;
     Ok(())

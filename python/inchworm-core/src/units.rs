@@ -27,6 +27,7 @@ pub(crate) fn to_py(err: UnitError) -> PyErr {
     }
 }
 
+/// A unit. Made by a `UnitRegistry; combine units with `*`, `/`, and `**`.
 #[pyclass(name = "Unit", module = "inchworm_units", frozen, eq, hash)]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct PyUnit(pub Unit);
@@ -58,6 +59,7 @@ impl PyUnit {
         format!("Unit('{}')", self.0)
     }
 
+    /// The unit's dimension.
     #[getter]
     fn dimension(&self) -> PyDimension {
         PyDimension(self.0.dimension().clone())
@@ -72,21 +74,25 @@ impl PyUnit {
     }
 }
 
+/// A conversion from one unit to another, made by `Unit.converter_to`.
 #[pyclass(name = "Converter", module = "inchworm_units", frozen)]
 pub struct PyConverter(pub Converter);
 
 #[pymethods]
 impl PyConverter {
+    /// `x`, a magnitude in the source unit, converted to the target unit.
     fn apply(&self, x: f64) -> f64 {
         self.0.apply(x)
     }
 
+    /// Whether the conversion is a pure scale (`km` to `m`), with no offset (`°C` to `K`).
     #[getter]
     fn is_linear(&self) -> bool {
         self.0.is_linear()
     }
 }
 
+/// A registry of named units, build on a `DimensionRegistry` that it shares.
 #[pyclass(name = "UnitRegistry", module = "inchworm_units")]
 pub struct PyUnitRegistry(pub UnitRegistry);
 
@@ -97,24 +103,31 @@ impl PyUnitRegistry {
         Self(UnitRegistry::new(name, Arc::clone(&dims.0)))
     }
 
+    /// A fresh standard registry: SI units with all SI prefixes, non-SI units accepted for use
+    /// with the SI, common US customary units, CGS mechanical units, and the Celsius, Fahrenheit,
+    /// and Rankine scales.
     #[staticmethod]
     fn standard() -> Self {
         Self(UnitRegistry::standard())
     }
 
+    /// The registry's name.
     #[getter]
     fn name(&self) -> &str {
         self.0.name()
     }
 
+    /// The unit an expression describes: `"km/h"`, `"kg m^2 / s^2"`.
     fn parse(&self, expr: &str) -> PyResult<PyUnit> {
         self.0.parse(expr).map(PyUnit).map_err(to_py)
     }
 
+    /// The unit with this name, symbol, or alias (`meter`, `m`, `km`), or `None`.
     fn get(&self, ident: &str) -> Option<PyUnit> {
         self.0.get(ident).map(PyUnit)
     }
 
+    /// The dimension registry this registry is built on (shared, not copied).
     #[getter]
     fn dims(&self) -> PyDimRegistry {
         PyDimRegistry(Arc::clone(self.0.shared_dims()))

@@ -1,6 +1,6 @@
 from typing import Literal, final
 
-__all__ = ["Dimension", "DimensionError", "DimensionRegistry"]
+__all__ = ["CompatPolicy", "CompatRule", "Dimension", "DimensionError", "DimensionRegistry"]
 
 __version__: str
 
@@ -12,6 +12,21 @@ class Dimension:
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
     def compatibility(self, other: Dimension) -> Literal["full", "partial", "incompatible"]: ...
+
+@final
+class CompatRule:
+    @staticmethod
+    def pair(a: Dimension, b: Dimension) -> CompatRule: ...
+    @staticmethod
+    def all_partial() -> CompatRule: ...
+
+@final
+class CompatPolicy:
+    def __new__(cls, *rules: CompatRule) -> CompatPolicy: ...
+    def allow(self, rule: CompatRule) -> CompatPolicy: ...
+    @property
+    def rules(self) -> list[CompatRule]: ...
+    def permits(self, a: Dimension, b: Dimension) -> bool: ...
 
 @final
 class DimensionRegistry:

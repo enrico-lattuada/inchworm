@@ -47,21 +47,25 @@ impl PyQuantity {
         Self(Quantity::new(magnitude, unit.0.clone()))
     }
 
+    /// The quantity a text describes: a magnitude, a space, then a unit (`"9.81 m/s^2"`).
     #[staticmethod]
     fn parse(registry: &PyUnitRegistry, text: &str) -> PyResult<Self> {
         Quantity::parse(&registry.0, text).map(Self).map_err(to_py)
     }
 
+    /// The magnitude, in `unit`.
     #[getter]
     fn magnitude(&self) -> f64 {
         *self.0.magnitude()
     }
 
+    /// The unit the magnitude is expressed in.
     #[getter]
     fn unit(&self) -> PyUnit {
         PyUnit(self.0.unit().clone())
     }
 
+    /// This quantity in `unit`: `5 km` to `m` is `5000 m`.
     fn to(&self, unit: &PyUnit) -> PyResult<Self> {
         self.0.to(&unit.0).map(Self).map_err(to_py)
     }
@@ -110,11 +114,15 @@ impl PyQuantity {
         self.0.try_neg().map(Self).map_err(to_py)
     }
 
+    /// Whether `self` and `other` are physically equal within the tolerances. False for quantities
+    /// that do not compare.
     #[pyo3(signature = (other, *, rel_tol = 1e-9, abs_tol = 0.0))]
     fn is_close(&self, other: &Self, rel_tol: f64, abs_tol: f64) -> bool {
         self.0.is_close(&other.0, rel_tol, abs_tol)
     }
 
+    /// -1, 0, or 1 as `self` is physucally less than, equal to, or greater than `other`; `None`
+    /// when they do not compare (incompatible dimensions, a reading and a difference, NaN).
     fn physical_cmp(&self, other: &Self) -> Option<i8> {
         self.0.physical_cmp(&other.0).map(|cmp| match cmp {
             Ordering::Less => -1,
