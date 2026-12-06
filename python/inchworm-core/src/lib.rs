@@ -4,12 +4,14 @@
 use pyo3::prelude::*;
 
 mod dimensions;
+mod units;
 
 /// The compiled core module.
 #[pymodule]
 fn inchworm_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     add_submodule(m, "dimensions", dimensions::register)?;
+    add_submodule(m, "units", units::register)?;
     Ok(())
 }
 

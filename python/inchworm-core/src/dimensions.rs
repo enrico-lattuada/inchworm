@@ -1,4 +1,6 @@
-//! Bindings for `inchworm-dimensions`: `Dimension`, `DimensionRegistry` and `DimensionError`.
+//! Bindings for `inchworm-dimensions`: `Dimension`, `DimensionRegistry`, and `DimensionError`.
+
+use std::sync::Arc;
 
 use inchworm_dimensions::{Compatibility, DimRegistry, Dimension, DimensionError, Exp};
 use pyo3::{create_exception, exceptions::PyValueError, prelude::*};
@@ -67,20 +69,21 @@ impl PyDimension {
     }
 }
 
-/// A registry of named dimensions.
+/// A registry of named dimensions. It can be shared with unit registries built on it, after which
+/// it no longer accepts new dimensions.
 #[pyclass(name = "DimensionRegistry", module = "inchworm_dimensions")]
-pub struct PyDimRegistry(DimRegistry);
+pub struct PyDimRegistry(pub(crate) Arc<DimRegistry>);
 
 #[pymethods]
 impl PyDimRegistry {
     #[new]
     fn new(name: &str) -> Self {
-        Self(DimRegistry::new(name))
+        Self(Arc::new(DimRegistry::new(name)))
     }
 
     #[staticmethod]
     fn standard() -> Self {
-        Self(DimRegistry::standard())
+        Self(Arc::new(DimRegistry::standard()))
     }
 
     #[getter]
@@ -90,14 +93,14 @@ impl PyDimRegistry {
 
     #[pyo3(signature = (name, symbol=None))]
     fn add_base(&mut self, name: &str, symbol: Option<&str>) -> PyResult<PyDimension> {
-        self.0
+        self.registry_mut()?
             .add_base(name, symbol)
             .map(PyDimension)
             .map_err(to_py)
     }
 
     fn add_derived(&mut self, name: &str, definition: &str) -> PyResult<PyDimension> {
-        self.0
+        self.registry_mut()?
             .add_derived_expr(name, definition)
             .map(PyDimension)
             .map_err(to_py)
@@ -109,5 +112,18 @@ impl PyDimRegistry {
 
     fn get(&self, name: &str) -> Option<PyDimension> {
         self.0.get(name).map(PyDimension)
+    }
+}
+
+impl PyDimRegistry {
+    /// The registry, mutably: only while no unit registry shares it.
+    fn registry_mut(&mut self) -> PyResult<&mut DimRegistry> {
+        let name = self.name().to_string();
+        Arc::get_mut(&mut self.0).ok_or_else(|| {
+            PyDimensionError::new_err(format!(
+                "dimension registry `{name}` is shared by a unit registry; \
+                add dimensions before building units on it"
+            ))
+        })
     }
 }

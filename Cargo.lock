@@ -314,6 +314,7 @@ name = "inchworm-core"
 version = "0.1.0"
 dependencies = [
  "inchworm-dimensions",
+ "inchworm-units",
  "pyo3",
  "pyo3-build-config",
 ]

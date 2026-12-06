@@ -16,6 +16,7 @@ doctest = false
 
 [dependencies]
 inchworm-dimensions = { workspace = true, features = ["toml"] }
+inchworm-units = { workspace = true, features = ["toml"] }
 pyo3 = { workspace = true, features = ["extension-module"] }
 
 [build-dependencies]
