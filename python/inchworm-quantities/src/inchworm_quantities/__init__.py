@@ -1,10 +1,24 @@
 """Quantities with units: 5 km, 20 °C."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from importlib.metadata import version
 
 from inchworm_core import __version__ as _core_version
-from inchworm_core.quantities import Quantity, QuantityError
-from inchworm_dimensions import Dimension, DimensionError, DimensionRegistry
+from inchworm_core.quantities import (
+    Quantity,
+    QuantityError,
+    _scope_policy,
+    global_policy,
+    set_global_policy,
+)
+from inchworm_dimensions import (
+    CompatPolicy,
+    CompatRule,
+    Dimension,
+    DimensionError,
+    DimensionRegistry,
+)
 from inchworm_units import Converter, Unit, UnitError, UnitRegistry
 
 __version__ = version("inchworm-quantities")
@@ -15,6 +29,8 @@ if __version__ != _core_version:
     )
 
 __all__ = [
+    "CompatPolicy",
+    "CompatRule",
     "Converter",
     "Dimension",
     "DimensionError",
@@ -24,4 +40,23 @@ __all__ = [
     "Unit",
     "UnitError",
     "UnitRegistry",
+    "allow",
+    "global_policy",
+    "set_global_policy",
 ]
+
+
+@contextmanager
+def allow(policy: CompatPolicy | CompatRule) -> Generator[None]:
+    """Permits `policy`'s rules in the current context, in addition to the global policy and any
+    enclosing scope, until the block ends. Each asyncio task sees only its own scopes, and a new
+    thread starts with none. Also usable as a decorator.
+    """
+    policy = CompatPolicy(policy) if isinstance(policy, CompatRule) else policy
+    outer = _scope_policy.get()
+    outer_rules = outer.rules if outer is not None else []
+    token = _scope_policy.set(CompatPolicy(*outer_rules, *policy.rules))
+    try:
+        yield
+    finally:
+        _scope_policy.reset(token)

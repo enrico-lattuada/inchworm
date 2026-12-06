@@ -1,4 +1,5 @@
-//! Bindings for `inchworm-dimensions`: `Dimension`, `DimensionRegistry`, and `DimensionError`.
+//! Bindings for `inchworm-dimensions`: `CompatRule`, `CompatPolicy`, `Dimension`,
+//! `DimensionRegistry`, and `DimensionError`.
 
 use std::sync::Arc;
 

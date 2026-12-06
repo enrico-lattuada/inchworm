@@ -1,9 +1,19 @@
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Literal, final
 
-from inchworm_dimensions import Dimension, DimensionError, DimensionRegistry
+from inchworm_dimensions import (
+    CompatPolicy,
+    CompatRule,
+    Dimension,
+    DimensionError,
+    DimensionRegistry,
+)
 from inchworm_units import Converter, Unit, UnitError, UnitRegistry
 
 __all__ = [
+    "CompatPolicy",
+    "CompatRule",
     "Converter",
     "Dimension",
     "DimensionError",
@@ -13,6 +23,9 @@ __all__ = [
     "Unit",
     "UnitError",
     "UnitRegistry",
+    "allow",
+    "global_policy",
+    "set_global_policy",
 ]
 
 __version__: str
@@ -26,7 +39,9 @@ class Quantity:
     def magnitude(self) -> float: ...
     @property
     def unit(self) -> Unit: ...
-    def to(self, unit: Unit) -> Quantity: ...
+    def to(self, unit: Unit, *, policy: CompatPolicy | None = None) -> Quantity: ...
+    def add(self, rhs: Quantity, *, policy: CompatPolicy | None = None) -> Quantity: ...
+    def sub(self, rhs: Quantity, *, policy: CompatPolicy | None = None) -> Quantity: ...
     def __add__(self, rhs: Quantity, /) -> Quantity: ...
     def __sub__(self, rhs: Quantity, /) -> Quantity: ...
     def __mul__(self, rhs: Quantity | Unit | float, /) -> Quantity: ...
@@ -40,3 +55,8 @@ class Quantity:
     def __format__(self, spec: str, /) -> str: ...
 
 class QuantityError(ValueError): ...
+
+def set_global_policy(policy: CompatPolicy) -> CompatPolicy: ...
+def global_policy() -> CompatPolicy: ...
+@contextmanager
+def allow(policy: CompatPolicy | CompatRule) -> Generator[None]: ...

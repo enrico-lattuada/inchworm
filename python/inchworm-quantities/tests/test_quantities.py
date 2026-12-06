@@ -95,6 +95,7 @@ def test_reexports_the_lower_packages():
 
     assert inchworm_quantities.Unit is inchworm_units.Unit
     assert inchworm_quantities.Dimension is inchworm_dimensions.Dimension
+    assert inchworm_quantities.CompatPolicy is inchworm_dimensions.CompatPolicy
 
 
 def test_types_report_the_public_package():

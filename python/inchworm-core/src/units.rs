@@ -1,4 +1,4 @@
-//! Bindings of `inchworm-units`: `Unit`, `UnitRegistry`, `Converter`, and `UnitError`.
+//! Bindings for `inchworm-units`: `Unit`, `UnitRegistry`, `Converter`, and `UnitError`.
 
 use std::sync::Arc;
 

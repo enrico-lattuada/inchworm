@@ -1,12 +1,16 @@
-//! Bindings for `inchworm-quantities`: `Quantity`, `QuantityError`.
+//! Bindings for `inchworm-quantities`: `Quantity`, `QuantityError`, the global compatibility
+//! policy, and the scope variable behind `allow`.
 
 use std::cmp::Ordering;
 
-use inchworm_quantities::{Quantity, QuantityError};
+use inchworm_quantities::{CompatPolicy, Quantity, QuantityError, global_policy};
 use inchworm_units::Unit;
-use pyo3::prelude::*;
+use pyo3::{prelude::*, sync::PyOnceLock, types::IntoPyDict};
 
-use crate::units::{PyUnit, PyUnitRegistry};
+use crate::{
+    dimensions::PyCompatPolicy,
+    units::{PyUnit, PyUnitRegistry},
+};
 
 mod exceptions {
     use pyo3::{create_exception, exceptions::PyValueError};
@@ -25,6 +29,23 @@ fn to_py(err: QuantityError) -> PyErr {
         QuantityError::Unit(err) => crate::units::to_py(err),
         err => PyQuantityError::new_err(err.to_string()),
     }
+}
+
+/// The `ContextVar` holding the rules of the `allow` scopes active in the current context, as one
+/// `CompatPolicy`, or `None` outside any scope.
+static SCOPE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+
+/// The scope `ContextVar`, created on first use.
+fn scope_var(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
+    let var = SCOPE.get_or_try_init(py, || {
+        let kwargs = [("default", py.None())].into_py_dict(py)?;
+        let var = py
+            .import("contextvars")?
+            .getattr("ContextVar")?
+            .call(("inchworm_scope_policy",), Some(&kwargs))?;
+        Ok::<_, PyErr>(var.unbind())
+    })?;
+    Ok(var.bind(py))
 }
 
 /// A magnitude in a unit.
@@ -65,17 +86,40 @@ impl PyQuantity {
         PyUnit(self.0.unit().clone())
     }
 
-    /// This quantity in `unit`: `5 km` to `m` is `5000 m`.
-    fn to(&self, unit: &PyUnit) -> PyResult<Self> {
-        self.0.to(&unit.0).map(Self).map_err(to_py)
+    /// This quantity in `unit`: `5 km` to `m` is `5000 m`. Partially compatible units convert if
+    /// `policy` permits them; without one, if the global policy or an active `allow` scope does.
+    #[pyo3(signature = (unit, *, policy = None))]
+    fn to(&self, py: Python<'_>, unit: &PyUnit, policy: Option<&PyCompatPolicy>) -> PyResult<Self> {
+        let policy = policy_or_effective(py, policy)?;
+        self.0.to_with(&unit.0, &policy).map(Self).map_err(to_py)
     }
 
-    fn __add__(&self, rhs: &Self) -> PyResult<Self> {
-        self.0.try_add(&rhs.0).map(Self).map_err(to_py)
+    /// `self + rhs`, with `policy`, if given, replacing the global policy and the active scopes.
+    #[pyo3(signature = (rhs, *, policy = None))]
+    fn add(&self, py: Python<'_>, rhs: &Self, policy: Option<&PyCompatPolicy>) -> PyResult<Self> {
+        let policy = policy_or_effective(py, policy)?;
+        self.0
+            .try_add_with(&rhs.0, &policy)
+            .map(Self)
+            .map_err(to_py)
     }
 
-    fn __sub__(&self, rhs: &Self) -> PyResult<Self> {
-        self.0.try_sub(&rhs.0).map(Self).map_err(to_py)
+    fn __add__(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
+        self.add(py, rhs, None)
+    }
+
+    /// `self - rhs`, with `policy`, if given, replacing the global policy and the active scopes.
+    #[pyo3(signature = (rhs, *, policy = None))]
+    fn sub(&self, py: Python<'_>, rhs: &Self, policy: Option<&PyCompatPolicy>) -> PyResult<Self> {
+        let policy = policy_or_effective(py, policy)?;
+        self.0
+            .try_sub_with(&rhs.0, &policy)
+            .map(Self)
+            .map_err(to_py)
+    }
+
+    fn __sub__(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
+        self.sub(py, rhs, None)
     }
 
     fn __mul__(&self, rhs: Operand<'_>) -> PyResult<Self> {
@@ -160,8 +204,44 @@ impl PyQuantity {
     }
 }
 
+/// `policy` if given; otherwise the global policy plus the rules of the active scopes.
+fn policy_or_effective(py: Python<'_>, policy: Option<&PyCompatPolicy>) -> PyResult<CompatPolicy> {
+    if let Some(policy) = policy {
+        return Ok(policy.0.clone());
+    }
+    let mut effective = global_policy();
+    let scope = scope_var(py)?.call_method0("get")?;
+    if let Ok(scope) = scope.cast::<PyCompatPolicy>() {
+        effective.extend(scope.get().0.rules().iter().cloned());
+    }
+    Ok(effective)
+}
+
+/// Sets the process-wide compatibility policy and returns the previous one. An application
+/// setting: libraries should use `allow` or `policy=` instead.
+#[pyfunction]
+fn set_global_policy(policy: &PyCompatPolicy) -> PyCompatPolicy {
+    PyCompatPolicy(inchworm_quantities::set_global_policy(policy.0.clone()))
+}
+
+/// The process-wide compatibility policy (strict until set).
+#[pyfunction(name = "global_policy")]
+fn py_global_policy() -> PyCompatPolicy {
+    PyCompatPolicy(global_policy())
+}
+
 /// Fills the `inchworm_core.quantities` submodule.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("_scope_policy", scope_var(m.py())?)?;
+    for function in [
+        wrap_pyfunction!(set_global_policy, m)?,
+        wrap_pyfunction!(py_global_policy, m)?,
+    ] {
+        // PyO3 names the defining module, our `quantities` submodule; report the public
+        // package instead, as the classes do with `module = "inchworm_quantities"`.
+        function.setattr("__module__", "inchworm_quantities")?;
+        m.add_function(function)?;
+    }
     m.add_class::<PyQuantity>()?;
     m.add("QuantityError", m.py().get_type::<PyQuantityError>())?;
     Ok(())
