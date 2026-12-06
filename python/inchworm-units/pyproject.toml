@@ -1,0 +1,11 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "inchworm-units"
+version = "0.1.0"
+description = "Units with exact conversions, prefixes, systems and named dimension kinds."
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+dependencies = ["inchworm-core==0.1.0", "inchworm-dimensions==0.1.0"]
