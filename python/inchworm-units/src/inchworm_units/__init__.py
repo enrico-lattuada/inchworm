@@ -3,7 +3,7 @@
 from importlib.metadata import version
 
 from inchworm_core import __version__ as _core_version
-from inchworm_core.units import Converter, Unit, UnitError, UnitRegistry
+from inchworm_core.units import Converter, System, Unit, UnitError, UnitRegistry
 
 __version__ = version("inchworm-units")
 
@@ -12,4 +12,4 @@ if __version__ != _core_version:
         f"inchworm-units {__version__} requires inchworm-core {__version__}, found {_core_version}"
     )
 
-__all__ = ["Converter", "Unit", "UnitError", "UnitRegistry"]
+__all__ = ["Converter", "System", "Unit", "UnitError", "UnitRegistry"]

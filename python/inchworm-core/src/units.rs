@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use inchworm_dimensions::{CompatPolicy, Exp};
-use inchworm_units::{Converter, Unit, UnitError, UnitRegistry};
+use inchworm_units::{Converter, DeltaUnit, System, Unit, UnitError, UnitRegistry};
 use pyo3::{exceptions::PyValueError, prelude::*};
 
 use crate::dimensions::{PyCompatPolicy, PyDimRegistry, PyDimension};
@@ -140,12 +140,121 @@ impl PyUnitRegistry {
     fn dims(&self) -> PyDimRegistry {
         PyDimRegistry(Arc::clone(self.0.shared_dims()))
     }
+
+    /// The system named `name`, or `None`.
+    fn system(&self, name: &str) -> Option<PySystem> {
+        self.0.system(name).cloned().map(PySystem)
+    }
+
+    /// Adds `system`, which `system(name)` then finds. Fails if its name is taken, or if its units
+    /// are not one per axis of irreducible dimensions and its preferred units one per dimension.
+    fn add_system(&mut self, system: &PySystem) -> PyResult<()> {
+        self.0.add_system(system.0.clone()).map_err(to_py)
+    }
+
+    /// The default system (SI in the standard registry), or `None`.
+    #[getter]
+    fn default_system(&self) -> Option<PySystem> {
+        self.0.default_system().cloned().map(PySystem)
+    }
+
+    /// Makes the system named `name` the default one.
+    fn set_default_system(&mut self, name: &str) -> PyResult<()> {
+        self.0.set_default_system(name).map_err(to_py)
+    }
+}
+
+/// `unit` as a difference unit; `UnitError` for a point unit, which `what` cannot take.
+fn delta<'a>(unit: &'a PyUnit, what: &str) -> PyResult<&'a DeltaUnit> {
+    match &unit.0 {
+        Unit::Delta(delta) => Ok(delta),
+        point => Err(PyUnitError::new_err(format!(
+            "`{what}` takes units of differences, not the point unit \
+            `{point}`"
+        ))),
+    }
+}
+
+/// A unit system: units that replace the registry's base units on some axes (`cm` and `g` in
+/// CGS), and preferred units to show results in (`erg` for energy in CGS). Checked when added
+/// to a registry with `UnitRegistry.add_system`.
+#[pyclass(name = "System", module = "inchworm_units", frozen)]
+pub struct PySystem(pub System);
+
+#[pymethods]
+impl PySystem {
+    #[new]
+    #[pyo3(
+        signature = (name, *, units = Vec::new(), preferred = Vec::new()),
+        text_signature = "(name, *, units=(), preferred=())"
+    )]
+    fn new(
+        name: &str,
+        units: Vec<PyRef<'_, PyUnit>>,
+        preferred: Vec<PyRef<'_, PyUnit>>,
+    ) -> PyResult<Self> {
+        let mut system = System::new(name);
+        for unit in &units {
+            system = system.unit(delta(unit, "System")?);
+        }
+        for unit in &preferred {
+            system = system.preferred(delta(unit, "System")?);
+        }
+        Ok(Self(system))
+    }
+
+    /// The system's name.
+    #[getter]
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    /// The units that replace base units, one per axis (e.g., `cm`, `g`, and `s` in CGS).
+    #[getter]
+    fn units(&self) -> Vec<PyUnit> {
+        self.0
+            .units()
+            .iter()
+            .map(|unit| PyUnit(Unit::Delta(unit.clone())))
+            .collect()
+    }
+
+    /// The preferred units, one per dimension (e.g., `dyn` and `erg` in CGS).
+    #[getter]
+    fn preferred(&self) -> Vec<PyUnit> {
+        self.0
+            .preferred_units()
+            .iter()
+            .map(|unit| PyUnit(Unit::Delta(unit.clone())))
+            .collect()
+    }
+
+    /// The preferred unit of `dimension`, or `None`. The match is exact.
+    fn preferred_for(&self, dimension: &PyDimension) -> Option<PyUnit> {
+        self.0
+            .preferred_for(&dimension.0)
+            .map(|unit| PyUnit(Unit::Delta(unit.clone())))
+    }
+
+    /// `unit` in this system's units, and the factor converting 1 `unit` to it.
+    fn reduce(&self, unit: &PyUnit) -> PyResult<(f64, PyUnit)> {
+        let (factor, reduced) = self
+            .0
+            .reduce(delta(unit, "System.reduce")?)
+            .map_err(to_py)?;
+        Ok((factor, PyUnit(Unit::Delta(reduced))))
+    }
+
+    fn __repr__(&self) -> String {
+        format!("System('{}')", self.0.name())
+    }
 }
 
 /// Fills the `inchworm_core.units` submodule.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyUnit>()?;
     m.add_class::<PyConverter>()?;
+    m.add_class::<PySystem>()?;
     m.add_class::<PyUnitRegistry>()?;
     m.add("UnitError", m.py().get_type::<PyUnitError>())?;
     Ok(())

@@ -3,7 +3,7 @@
 import pytest
 
 from inchworm_dimensions import CompatPolicy, CompatRule, DimensionError, DimensionRegistry
-from inchworm_units import Unit, UnitError, UnitRegistry
+from inchworm_units import System, Unit, UnitError, UnitRegistry
 
 
 @pytest.fixture(scope="module")
@@ -59,6 +59,7 @@ def test_types_report_the_public_package():
     assert Unit.__module__ == "inchworm_units"
     assert UnitError.__module__ == "inchworm_units"
     assert UnitError.__name__ == "UnitError"
+    assert System.__module__ == "inchworm_units"
     assert issubclass(UnitError, ValueError)
 
 
@@ -74,3 +75,63 @@ def test_converts_partially_compatible_units_only_under_a_policy(standard: UnitR
         rad_per_s.converter_to(per_s)
     policy = CompatPolicy(CompatRule.pair(rad_per_s.dimension, per_s.dimension))
     assert rad_per_s.converter_to(per_s, policy=policy).apply(2.0) == 2.0
+
+
+def test_standard_systems(standard: UnitRegistry):
+    cgs = standard.system("CGS")
+    assert cgs is not None
+    assert repr(cgs) == "System('CGS')"
+    assert cgs.units == [standard.parse("cm"), standard.parse("g"), standard.parse("s")]
+    assert standard.parse("erg") in cgs.preferred
+    assert standard.system("nope") is None
+    default = standard.default_system
+    assert default is not None and default.name == "SI"
+
+
+def test_a_system_reduces_units_to_its_own(standard: UnitRegistry):
+    road = System("road", units=[standard.parse("km"), standard.parse("h")])
+    factor, unit = road.reduce(standard.parse("m/s"))
+    assert unit == standard.parse("km/h")
+    assert factor == pytest.approx(3.6)
+
+
+def test_a_system_finds_preferred_units_by_exact_dimension(standard: UnitRegistry):
+    si = standard.system("SI")
+    assert si is not None
+    joule = standard.parse("J")
+    assert si.preferred_for(standard.parse("kg*m^2/s^2").dimension) == joule
+    assert si.preferred_for(standard.parse("N*m/rad").dimension) is None
+
+
+def test_adds_systems_and_sets_the_default():
+    ureg = UnitRegistry.standard()
+    road = System("road", units=[ureg.parse("km"), ureg.parse("h")])
+    ureg.add_system(road)
+    found = ureg.system("road")
+    assert found is not None and found.units == road.units
+    ureg.set_default_system("road")
+    default = ureg.default_system
+    assert default is not None and default.name == "road"
+
+
+def test_invalid_systems_raise_unit_error():
+    ureg = UnitRegistry.standard()
+    m, km = ureg.parse("m"), ureg.parse("km")
+    with pytest.raises(UnitError, match="already defined"):
+        ureg.add_system(System("CGS"))
+    with pytest.raises(UnitError, match="irreducible"):
+        ureg.add_system(System("bad", units=[m / ureg.parse("s")]))
+    with pytest.raises(UnitError, match="same dimension"):
+        ureg.add_system(System("bad", units=[m, km]))
+    with pytest.raises(UnitError, match="unknown system"):
+        ureg.set_default_system("nope")
+
+
+def test_systems_take_units_of_differences(standard: UnitRegistry):
+    celsius = standard.parse("°C")
+    with pytest.raises(UnitError, match="point unit"):
+        System("bad", units=[celsius])
+    cgs = standard.system("CGS")
+    assert cgs is not None
+    with pytest.raises(UnitError, match="point unit"):
+        cgs.reduce(celsius)
