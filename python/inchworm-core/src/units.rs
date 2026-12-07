@@ -229,7 +229,8 @@ impl PySystem {
             .collect()
     }
 
-    /// The preferred unit of `dimension`, or `None`. The match is exact.
+    /// The preferred unit of `dimension`, or `None`. The match is exact: torque (`N·m/rad`) does
+    /// not find the preferred unit of energy (`J`).
     fn preferred_for(&self, dimension: &PyDimension) -> Option<PyUnit> {
         self.0
             .preferred_for(&dimension.0)
