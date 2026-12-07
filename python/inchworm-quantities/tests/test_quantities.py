@@ -2,7 +2,7 @@
 
 import pytest
 
-from inchworm_quantities import Quantity, QuantityError, UnitError, UnitRegistry
+from inchworm_quantities import Quantity, QuantityError, System, UnitError, UnitRegistry
 
 
 @pytest.fixture(scope="module")
@@ -88,6 +88,32 @@ def test_text_forms(ureg: UnitRegistry):
         Quantity.parse(ureg, "abc m")
 
 
+def test_expresses_quantities_in_a_system(ureg: UnitRegistry):
+    cgs, si = ureg.system("CGS"), ureg.system("SI")
+    assert cgs is not None and si is not None
+    force = q(ureg, 2, "N").to_system(cgs)
+    assert force.unit == ureg.parse("g*cm/s^2")
+    assert force.is_close(q(ureg, 200_000, "g*cm/s^2"))
+    road = System("road", units=[ureg.parse("km"), ureg.parse("h")])
+    assert q(ureg, 10, "m/s").to_system(road).is_close(q(ureg, 36, "km/h"))
+
+
+def test_expresses_quantities_in_preferred_units(ureg: UnitRegistry):
+    si = ureg.system("SI")
+    assert si is not None
+    assert q(ureg, 3, "kg*m^2/s^2").to_preferred(si) == q(ureg, 3, "J")
+    torque = q(ureg, 3, "N*m/rad")
+    assert torque.to_preferred(si) == torque
+
+
+def test_systems_leave_readings_unchanged(ureg: UnitRegistry):
+    cgs = ureg.system("CGS")
+    assert cgs is not None
+    reading = q(ureg, 20, "°C")
+    assert reading.to_system(cgs) == reading
+    assert reading.to_preferred(cgs) == reading
+
+
 def test_reexports_the_lower_packages():
     import inchworm_dimensions
     import inchworm_quantities
@@ -96,6 +122,7 @@ def test_reexports_the_lower_packages():
     assert inchworm_quantities.Unit is inchworm_units.Unit
     assert inchworm_quantities.Dimension is inchworm_dimensions.Dimension
     assert inchworm_quantities.CompatPolicy is inchworm_dimensions.CompatPolicy
+    assert inchworm_quantities.System is inchworm_units.System
 
 
 def test_types_report_the_public_package():

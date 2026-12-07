@@ -9,7 +9,7 @@ from inchworm_dimensions import (
     DimensionError,
     DimensionRegistry,
 )
-from inchworm_units import Converter, Unit, UnitError, UnitRegistry
+from inchworm_units import Converter, System, Unit, UnitError, UnitRegistry
 
 __all__ = [
     "CompatPolicy",
@@ -20,6 +20,7 @@ __all__ = [
     "DimensionRegistry",
     "Quantity",
     "QuantityError",
+    "System",
     "Unit",
     "UnitError",
     "UnitRegistry",
@@ -52,6 +53,8 @@ class Quantity:
     def __eq__(self, other: object, /) -> bool: ...
     def is_close(self, other: Quantity, *, rel_tol: float = 1e-9, abs_tol: float = 0.0) -> bool: ...
     def physical_cmp(self, other: Quantity) -> Literal[-1, 0, 1] | None: ...
+    def to_system(self, system: System) -> Quantity: ...
+    def to_preferred(self, system: System) -> Quantity: ...
     def __format__(self, spec: str, /) -> str: ...
 
 class QuantityError(ValueError): ...

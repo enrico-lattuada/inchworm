@@ -9,7 +9,7 @@ use pyo3::{prelude::*, sync::PyOnceLock, types::IntoPyDict};
 
 use crate::{
     dimensions::PyCompatPolicy,
-    units::{PyUnit, PyUnitRegistry},
+    units::{PySystem, PyUnit, PyUnitRegistry},
 };
 
 mod exceptions {
@@ -173,6 +173,17 @@ impl PyQuantity {
             Ordering::Equal => 0,
             Ordering::Greater => 1,
         })
+    }
+
+    /// This quantity in `system`'s units. A reading is returned unchanged.
+    fn to_system(&self, system: &PySystem) -> PyResult<Self> {
+        self.0.to_system(&system.0).map(Self).map_err(to_py)
+    }
+
+    /// This quantity in `system`'s preferred unit for its dimension, or unchanged if there is
+    /// none. A reading is returned unchanged.
+    fn to_preferred(&self, system: &PySystem) -> PyResult<Self> {
+        self.0.to_preferred(&system.0).map(Self).map_err(to_py)
     }
 
     fn __str__(&self) -> String {

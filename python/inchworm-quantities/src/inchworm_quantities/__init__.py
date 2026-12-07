@@ -19,7 +19,7 @@ from inchworm_dimensions import (
     DimensionError,
     DimensionRegistry,
 )
-from inchworm_units import Converter, Unit, UnitError, UnitRegistry
+from inchworm_units import Converter, System, Unit, UnitError, UnitRegistry
 
 __version__ = version("inchworm-quantities")
 
@@ -37,6 +37,7 @@ __all__ = [
     "DimensionRegistry",
     "Quantity",
     "QuantityError",
+    "System",
     "Unit",
     "UnitError",
     "UnitRegistry",
