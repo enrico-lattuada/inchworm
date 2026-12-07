@@ -1,7 +1,7 @@
 //! Bindings for `inchworm-dimensions`: `CompatRule`, `CompatPolicy`, `Dimension`,
 //! `DimensionRegistry`, and `DimensionError`.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use inchworm_dimensions::{
     CompatPolicy, CompatRule, Compatibility, DimRegistry, Dimension, DimensionError, Exp,
@@ -151,6 +151,13 @@ impl PyCompatPolicy {
     }
 }
 
+/// What a dimension is defined as: a dimension already built, or an expression.
+#[derive(FromPyObject)]
+enum DimensionDefinition<'py> {
+    Dimension(PyRef<'py, PyDimension>),
+    Expr(String),
+}
+
 /// A registry of named dimensions. It can be shared with unit registries built on it, after which
 /// it no longer accepts new dimensions.
 #[pyclass(name = "DimensionRegistry", module = "inchworm_dimensions")]
@@ -186,13 +193,43 @@ impl PyDimRegistry {
             .map_err(to_py)
     }
 
-    /// Adds a dimension defined by an expression of existing ones (`"length / time"`) and returns
-    /// it. Fails once a unit registry shares this registry.
-    fn add_derived(&mut self, name: &str, definition: &str) -> PyResult<PyDimension> {
-        self.registry_mut()?
-            .add_derived_expr(name, definition)
-            .map(PyDimension)
-            .map_err(to_py)
+    /// Adds a dimension defined by existing ones, as a `Dimension` or an expression
+    /// (`"length / time"`), and returns it. Fails once a unit registry shares this registry.
+    fn add_derived(
+        &mut self,
+        name: &str,
+        definition: DimensionDefinition<'_>,
+    ) -> PyResult<PyDimension> {
+        let registry = self.registry_mut()?;
+        match definition {
+            DimensionDefinition::Dimension(d) => registry.add_derived(name, &d.0),
+            DimensionDefinition::Expr(e) => registry.add_derived_expr(name, &e),
+        }
+        .map(PyDimension)
+        .map_err(to_py)
+    }
+
+    /// Adds a named dimensionless kind (`plane_angle` as `"length / length"`), kept apart from
+    /// plain numbers and from other kinds, and returns it. Fails once a unit registry shares this
+    /// registry.
+    fn add_dimensionless(
+        &mut self,
+        name: &str,
+        definition: DimensionDefinition<'_>,
+    ) -> PyResult<PyDimension> {
+        let registry = self.registry_mut()?;
+        match definition {
+            DimensionDefinition::Dimension(d) => registry.add_dimensionless(name, &d.0),
+            DimensionDefinition::Expr(e) => registry.add_dimensionless_expr(name, &e),
+        }
+        .map(PyDimension)
+        .map_err(to_py)
+    }
+
+    /// Adds `alias` as another name of the dimension `target`. Fails once a unit registry shares
+    /// this registry.
+    fn add_alias(&mut self, alias: &str, target: &str) -> PyResult<()> {
+        self.registry_mut()?.add_alias(alias, target).map_err(to_py)
     }
 
     /// The dimension an expression describes: `"mass * length / time^2"`.
@@ -204,6 +241,32 @@ impl PyDimRegistry {
     fn get(&self, name: &str) -> Option<PyDimension> {
         self.0.get(name).map(PyDimension)
     }
+
+    /// Removes the dimension named `name` (or the alias) and returns it, or `None` if there is
+    /// none. Fails if other definitions depend on it, or once a unit registry shares this
+    /// registry.
+    fn remove(&mut self, name: &str) -> PyResult<Option<PyDimension>> {
+        self.registry_mut()?
+            .remove(name)
+            .map(|d| d.map(PyDimension))
+            .map_err(to_py)
+    }
+
+    /// A registry built from TOML definitions.
+    #[staticmethod]
+    fn from_toml(text: &str) -> PyResult<Self> {
+        DimRegistry::from_toml_str(text)
+            .map(|registry| Self(Arc::new(registry)))
+            .map_err(to_py)
+    }
+
+    /// A registry built from the TOML definitions in the file at `path`.
+    #[staticmethod]
+    fn from_toml_file(path: PathBuf) -> PyResult<Self> {
+        DimRegistry::from_toml_file(path.as_path())
+            .map(|registry| Self(Arc::new(registry)))
+            .map_err(to_py)
+    }
 }
 
 impl PyDimRegistry {
@@ -213,7 +276,7 @@ impl PyDimRegistry {
         Arc::get_mut(&mut self.0).ok_or_else(|| {
             PyDimensionError::new_err(format!(
                 "dimension registry `{name}` is shared by a unit registry; \
-                add dimensions before building units on it"
+                define dimensions before building units on it"
             ))
         })
     }
