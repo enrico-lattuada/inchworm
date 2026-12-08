@@ -213,6 +213,16 @@ impl PyQuantity {
         };
         Ok(format!("{magnitude}{unit}"))
     }
+
+    /// `self`: a quantity is immutable, so a copy can be the same object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    /// `self`: a quantity is immutable, so a deep copy can be the same object.
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
+    }
 }
 
 /// `policy` if given; otherwise the global policy plus the rules of the active scopes.

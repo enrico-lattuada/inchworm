@@ -1,5 +1,7 @@
 """The public `inchworm_units` package."""
 
+import copy
+
 import pytest
 
 from inchworm_dimensions import CompatPolicy, CompatRule, DimensionError, DimensionRegistry
@@ -137,3 +139,10 @@ def test_systems_take_units_of_differences(standard: UnitRegistry):
     assert cgs is not None
     with pytest.raises(UnitError, match="point unit"):
         cgs.reduce(celsius)
+
+
+def test_immutable_values_copy_as_themselves(standard: UnitRegistry):
+    meter = standard.parse("m")
+    for value in [meter, meter.converter_to(standard.parse("km")), standard.system("CGS")]:
+        assert copy.copy(value) is value
+        assert copy.deepcopy(value) is value

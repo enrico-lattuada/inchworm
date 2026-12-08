@@ -82,6 +82,16 @@ impl PyUnit {
             .map(PyConverter)
             .map_err(to_py)
     }
+
+    /// `self`: a unit is immutable, so a copy can be the same object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    /// `self`: a unit is immutable, so a deep copy can be the same object.
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
+    }
 }
 
 /// A conversion from one unit to another, made by `Unit.converter_to`.
@@ -99,6 +109,16 @@ impl PyConverter {
     #[getter]
     fn is_linear(&self) -> bool {
         self.0.is_linear()
+    }
+
+    /// `self`: a converter is immutable, so a copy can be the same object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    /// `self`: a converter is immutable, so a deep copy can be the same object.
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
     }
 }
 
@@ -387,6 +407,16 @@ impl PySystem {
 
     fn __repr__(&self) -> String {
         format!("System('{}')", self.0.name())
+    }
+
+    /// `self`: a system is immutable, so a copy can be the same object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    /// `self`: a system is immutable, so a deep copy can be the same object.
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
     }
 }
 

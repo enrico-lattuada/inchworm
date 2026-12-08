@@ -1,5 +1,7 @@
 """The public `inchworm_quantities` package."""
 
+import copy
+
 import pytest
 
 from inchworm_quantities import Quantity, QuantityError, System, UnitError, UnitRegistry
@@ -130,3 +132,10 @@ def test_types_report_the_public_package():
     assert QuantityError.__module__ == "inchworm_quantities"
     assert QuantityError.__name__ == "QuantityError"
     assert issubclass(QuantityError, ValueError)
+
+
+def test_copies_as_itself(ureg: UnitRegistry):
+    distance = q(ureg, 5, "km")
+    assert copy.copy(distance) is distance
+    assert copy.deepcopy(distance) is distance
+    assert copy.deepcopy({"distance": distance})["distance"] is distance

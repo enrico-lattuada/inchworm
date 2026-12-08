@@ -66,6 +66,16 @@ impl PyDimension {
             Compatibility::Incompatible => "incompatible",
         }
     }
+
+    /// `self`: a dimension is immutable, so a copy can be the same object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    /// `self`: a dimension is immutable, so a deep copy can be the same object.
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
+    }
 }
 
 /// One permission to treat partially compatible dimensions as compatible.
@@ -101,6 +111,16 @@ impl PyCompatRule {
 
     fn __repr__(&self) -> String {
         rule_repr(&self.0)
+    }
+
+    /// `self`: a rule is immutable, so a copy can be the same object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    /// `self`: a rule is immutable, so a deep copy can be the same object.
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
     }
 }
 
@@ -148,6 +168,16 @@ impl PyCompatPolicy {
             .map(rule_repr)
             .collect::<Vec<String>>();
         format!("CompatPolicy({})", reprs.join(", "))
+    }
+
+    /// `self`: a policy is immutable, so a copy can be the same object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    /// `self`: a policy is immutable, so a deep copy can be the same object.
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
     }
 }
 

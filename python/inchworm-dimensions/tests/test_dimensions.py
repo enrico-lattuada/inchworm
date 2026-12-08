@@ -1,5 +1,6 @@
 """The public `inchworm_dimensions` package."""
 
+import copy
 from pathlib import Path
 
 import pytest
@@ -158,3 +159,10 @@ def test_loads_toml_definitions(tmp_path: Path):
         DimensionRegistry.from_toml("schema = ")
     with pytest.raises(DimensionError, match="missing.toml"):
         DimensionRegistry.from_toml_file(tmp_path / "missing.toml")
+
+
+def test_immutable_values_copy_as_themselves(mechanics: DimensionRegistry):
+    rule = CompatRule.all_partial()
+    for value in [mechanics.parse("velocity"), rule, CompatPolicy(rule)]:
+        assert copy.copy(value) is value
+        assert copy.deepcopy(value) is value
