@@ -46,6 +46,8 @@ def test_shares_the_dimension_registry():
     assert units.dims.get("length") == length
     with pytest.raises(DimensionError, match="shared"):
         dims.add_base("time")
+    with pytest.raises(DimensionError, match="shared"):
+        dims.remove("length")
 
 
 def test_classes_are_the_core_classes():

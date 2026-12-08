@@ -1,11 +1,16 @@
 from collections.abc import Sequence
-from typing import final
+from os import PathLike
+from typing import TypeAlias, final
 
 from inchworm_dimensions import CompatPolicy, Dimension, DimensionRegistry
 
 __all__ = ["Converter", "System", "Unit", "UnitError", "UnitRegistry"]
 
 __version__: str
+
+# Lists of names, such as prefix families and aliases.
+# Do not use `Sequence[str]`, which a single `str` also matches.
+_Names: TypeAlias = list[str] | tuple[str, ...]
 
 @final
 class Unit:
@@ -54,5 +59,34 @@ class UnitRegistry:
     @property
     def default_system(self) -> System | None: ...
     def set_default_system(self, name: str) -> None: ...
+    @staticmethod
+    def from_toml(text: str, dims: DimensionRegistry) -> UnitRegistry: ...
+    @staticmethod
+    def from_toml_file(path: str | PathLike[str], dims: DimensionRegistry) -> UnitRegistry: ...
+    def add_base(
+        self,
+        name: str,
+        symbol: str,
+        dimension: Dimension,
+        *,
+        prefixes: _Names = (),
+        prefixed: str | None = None,
+        aliases: _Names = (),
+    ) -> Unit: ...
+    def add_derived(
+        self,
+        name: str,
+        symbol: str,
+        definition: Unit | str,
+        *,
+        scale: float = 1.0,
+        prefixes: _Names = (),
+        aliases: _Names = (),
+    ) -> Unit: ...
+    def add_point(
+        self, name: str, symbol: str, delta: Unit, offset: float, *, aliases: _Names = ()
+    ) -> Unit: ...
+    def add_prefix(self, name: str, symbol: str, factor: float, family: str) -> None: ...
+    def remove(self, ident: str) -> Unit | None: ...
 
 class UnitError(ValueError): ...

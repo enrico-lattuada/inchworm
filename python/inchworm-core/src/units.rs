@@ -1,9 +1,11 @@
 //! Bindings for `inchworm-units`: `Unit`, `UnitRegistry`, `Converter`, and `UnitError`.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use inchworm_dimensions::{CompatPolicy, Exp};
-use inchworm_units::{Converter, DeltaUnit, System, Unit, UnitError, UnitRegistry};
+use inchworm_units::{
+    BaseDef, Converter, DeltaUnit, DerivedDef, PointDef, System, Unit, UnitError, UnitRegistry,
+};
 use pyo3::{exceptions::PyValueError, prelude::*};
 
 use crate::dimensions::{PyCompatPolicy, PyDimRegistry, PyDimension};
@@ -100,6 +102,18 @@ impl PyConverter {
     }
 }
 
+/// What a derived unit is defined as: a unit already built, or an expression.
+#[derive(FromPyObject)]
+enum UnitDefinition<'py> {
+    Unit(PyRef<'py, PyUnit>),
+    Expr(String),
+}
+
+/// `strings` as string slices, for the Rust definition builders.
+fn strs(strings: &[String]) -> Vec<&str> {
+    strings.iter().map(String::as_str).collect()
+}
+
 /// A registry of named units, built on a `DimensionRegistry` that it shares.
 #[pyclass(name = "UnitRegistry", module = "inchworm_units")]
 pub struct PyUnitRegistry(pub UnitRegistry);
@@ -161,6 +175,131 @@ impl PyUnitRegistry {
     /// Makes the system named `name` the default one.
     fn set_default_system(&mut self, name: &str) -> PyResult<()> {
         self.0.set_default_system(name).map_err(to_py)
+    }
+
+    /// Adds the base unit of `dimension` (`meter`, `m` for length) and returns it. `prefixes`
+    /// names the prefix families it takes; `prefixed` registers a prefixed form as the base
+    /// (`kilogram` for `gram` with `prefixed="kilo"`), and `prefixes` and `aliases` then apply to
+    /// the unit named here.
+    #[pyo3(
+        signature = (name, symbol, dimension, *, prefixes = Vec::new(), prefixed = None, aliases = Vec::new()),
+        text_signature = "($self, name, symbol, dimension, *, prefixes=(), prefixed=None, aliases=())"
+    )]
+    fn add_base(
+        &mut self,
+        name: &str,
+        symbol: &str,
+        dimension: &PyDimension,
+        prefixes: Vec<String>,
+        prefixed: Option<&str>,
+        aliases: Vec<String>,
+    ) -> PyResult<PyUnit> {
+        let mut def = BaseDef::new(name, symbol, &dimension.0).prefixes(&strs(&prefixes));
+        if let Some(prefix) = prefixed {
+            def = def.prefixed(prefix);
+        }
+        for alias in &aliases {
+            def = def.alias(alias);
+        }
+        self.0
+            .add_base(def)
+            .map(|unit| PyUnit(Unit::Delta(unit)))
+            .map_err(to_py)
+    }
+
+    /// Adds a unit defined as `scale` times `definition`, a `Unit` or an expression (`"kg*m/s^2"`,
+    /// `"201.168 m"`), and returns it.
+    #[pyo3(
+        signature = (name, symbol, definition, *, scale = 1.0, prefixes = Vec::new(), aliases = Vec::new()),
+        text_signature = "($self, name, symbol, definition, *, scale=1.0, prefixes=(), aliases=())"
+    )]
+    fn add_derived(
+        &mut self,
+        name: &str,
+        symbol: &str,
+        definition: UnitDefinition<'_>,
+        scale: f64,
+        prefixes: Vec<String>,
+        aliases: Vec<String>,
+    ) -> PyResult<PyUnit> {
+        let mut def = match &definition {
+            UnitDefinition::Unit(unit) => {
+                DerivedDef::new(name, symbol, delta(unit, "UnitRegistry.add_derived")?)
+            }
+            UnitDefinition::Expr(expr) => DerivedDef::from_expr(name, symbol, expr),
+        }
+        .scale(scale)
+        .prefixes(&strs(&prefixes));
+        for alias in &aliases {
+            def = def.alias(alias);
+        }
+        self.0
+            .add_derived(def)
+            .map(|unit| PyUnit(Unit::Delta(unit)))
+            .map_err(to_py)
+    }
+
+    /// Adds a point unit for readings on the scale of `delta`, with its zero at `offset` in
+    /// `delta`'s units (`degC` on `K` at `273.15`), and returns it.
+    #[pyo3(
+        signature = (name, symbol, delta, offset, *, aliases = Vec::new()),
+        text_signature = "($self, name, symbol, delta, offset, *, aliases=())"
+    )]
+    fn add_point(
+        &mut self,
+        name: &str,
+        symbol: &str,
+        delta: &PyUnit,
+        offset: f64,
+        aliases: Vec<String>,
+    ) -> PyResult<PyUnit> {
+        let mut def = PointDef::new(
+            name,
+            symbol,
+            self::delta(delta, "UnitRegistry.add_point")?,
+            offset,
+        );
+        for alias in &aliases {
+            def = def.alias(alias);
+        }
+        self.0
+            .add_point(def)
+            .map(|unit| PyUnit(Unit::Point(unit)))
+            .map_err(to_py)
+    }
+
+    /// Adds a prefix (`kilo`, `k`, `1e3`) to the prefix family `family`.
+    fn add_prefix(&mut self, name: &str, symbol: &str, factor: f64, family: &str) -> PyResult<()> {
+        self.0
+            .add_prefix(name, symbol, factor, family)
+            .map_err(to_py)
+    }
+
+    /// Removes the unit registered as `ident` (its name, symbol or an alias) and returns it, or
+    /// `None` if there is none. Units obtained earlier keep working. Fails if units or systems
+    /// depend on it.
+    fn remove(&mut self, ident: &str) -> PyResult<Option<PyUnit>> {
+        self.0
+            .remove(ident)
+            .map(|unit| unit.map(PyUnit))
+            .map_err(to_py)
+    }
+
+    /// A registry built from TOML definitions, on the dimensions of `dims` (shared).
+    #[staticmethod]
+    fn from_toml(text: &str, dims: PyRef<'_, PyDimRegistry>) -> PyResult<Self> {
+        UnitRegistry::from_toml_str(text, Arc::clone(&dims.0))
+            .map(Self)
+            .map_err(to_py)
+    }
+
+    /// A registry built from the TOML definitions in the file at `path`, on the dimensions of
+    /// `dims` (shared).
+    #[staticmethod]
+    fn from_toml_file(path: PathBuf, dims: PyRef<'_, PyDimRegistry>) -> PyResult<Self> {
+        UnitRegistry::from_toml_file(path.as_path(), Arc::clone(&dims.0))
+            .map(Self)
+            .map_err(to_py)
     }
 }
 
