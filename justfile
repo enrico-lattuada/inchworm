@@ -79,7 +79,7 @@ py-test: py-develop
 
 # Type-check the Python packages, and check their stubs against the compiled core.
 py-typecheck: py-develop
-    uv pip install --quiet --python "{{venv}}" mypy
+    uv pip install --quiet --python "{{venv}}" mypy pytest
     "{{venv}}/bin/python" -m mypy python/inchworm-dimensions
     "{{venv}}/bin/python" -m mypy.stubtest inchworm_dimensions --allowlist python/inchworm-dimensions/stubtest-allowlist.txt
     "{{venv}}/bin/python" -m mypy python/inchworm-units
