@@ -72,6 +72,11 @@ py-develop:
     VIRTUAL_ENV="{{venv}}" uvx maturin develop --manifest-path python/inchworm-core/Cargo.toml --uv
     uv pip install --quiet --python "{{venv}}" -e python/inchworm-dimensions -e python/inchworm-units -e python/inchworm-quantities
 
+# Build the Python core extension optimised, for timing it, and install the packages like py-develop.
+py-develop-release:
+    VIRTUAL_ENV="{{venv}}" uvx maturin develop --release --manifest-path python/inchworm-core/Cargo.toml --uv
+    uv pip install --quiet --python "{{venv}}" -e python/inchworm-dimensions -e python/inchworm-units -e python/inchworm-quantities
+
 # Build the Python core extension, then run the Python tests.
 py-test: py-develop
     uv pip install --quiet --python "{{venv}}" pytest
