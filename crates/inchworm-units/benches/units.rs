@@ -108,5 +108,51 @@ fn to_base(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, parse, try_mul_chain, unit_clone, to_base);
+fn converter_to(c: &mut Criterion) {
+    let ureg = mks();
+    let km_per_h = ureg.parse("km/h").unwrap();
+    let m_per_s = ureg.parse("m/s").unwrap();
+    c.bench_function("converter_to km/h -> m/s", |b| {
+        b.iter(|| {
+            black_box(&km_per_h)
+                .converter_to(black_box(&m_per_s))
+                .unwrap()
+        });
+    });
+}
+
+fn apply(c: &mut Criterion) {
+    let ureg = mks();
+    let values: Vec<f64> = (0..1000).map(f64::from).collect();
+    for (name, from, to) in [
+        ("apply 1000 km -> m", "km", "m"),
+        ("apply 1000 km/h -> m/s", "km/h", "m/s"),
+        ("apply 1000 degC -> degF", "degC", "degF"),
+    ] {
+        let converter = ureg
+            .parse(from)
+            .unwrap()
+            .converter_to(&ureg.parse(to).unwrap())
+            .unwrap();
+        let mut out = vec![0.0; values.len()];
+        c.bench_function(name, |b| {
+            b.iter(|| {
+                for (o, &x) in out.iter_mut().zip(black_box(&values)) {
+                    *o = converter.apply(x);
+                }
+                black_box(&out);
+            });
+        });
+    }
+}
+
+criterion_group!(
+    benches,
+    parse,
+    try_mul_chain,
+    unit_clone,
+    to_base,
+    converter_to,
+    apply
+);
 criterion_main!(benches);
