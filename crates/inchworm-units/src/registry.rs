@@ -1,6 +1,7 @@
 //! [`UnitRegistry`]: the mutable, instance-based namespace that units are registered in,
 //! and the only place unit invariants are checked.
 
+mod bases;
 mod prefix_table;
 mod prefixed_cache;
 mod systems;
@@ -23,6 +24,7 @@ use crate::{
     scale::Scale,
 };
 
+use bases::{AxisError, Bases};
 use prefix_table::PrefixTable;
 use prefixed_cache::PrefixedCache;
 use systems::{Systems, check_units};
@@ -187,7 +189,7 @@ pub struct UnitRegistry {
     entries: HashMap<Box<str>, Entry>,
     /// Every symbol and alias, mapped to its unit's name (both look-alike folded).
     by_ident: HashMap<Box<str>, Box<str>>,
-    bases: HashMap<Dimension, UnitAtom>,
+    bases: Bases,
     prefixes: PrefixTable,
     prefixed: PrefixedCache,
     systems: Systems,
@@ -212,7 +214,7 @@ impl UnitRegistry {
             dims,
             entries: HashMap::new(),
             by_ident: HashMap::new(),
-            bases: HashMap::new(),
+            bases: Bases::default(),
             prefixes: PrefixTable::default(),
             prefixed: PrefixedCache::default(),
             systems: Systems::default(),
@@ -309,7 +311,7 @@ impl UnitRegistry {
 
     /// Returns this registry's base units, one per axis: per irreducible dimension that has a unit.
     pub fn base_units(&self) -> impl Iterator<Item = DeltaUnit> + '_ {
-        self.bases.values().map(DeltaUnit::from_atom)
+        self.bases.atoms().map(DeltaUnit::from_atom)
     }
 
     /// Returns the unit of the irreducible `dimension`, or `None` if it has none.
@@ -341,24 +343,7 @@ impl UnitRegistry {
     ///
     /// An alias of a dimension (`distance := length`) finds the same base unit.
     pub fn base_unit(&self, dimension: &Dimension) -> Option<DeltaUnit> {
-        let atom = self.bases.get(dimension)?;
-        let mut unit = DeltaUnit::from_atom(atom);
-        let mut axis_exp = Exp::ONE;
-        for (factor, exp) in atom.dimension.irreducible_factors() {
-            if &factor == dimension {
-                axis_exp = exp;
-                continue;
-            }
-            // `/` and `pow` panic only on exponent overflow. These exponents come from the
-            // canonical form of a dimension that was built without overflowing, and the
-            // atoms divided out are distinct from the base unit's own.
-            unit = unit / self.base_unit(&factor)?.pow(exp);
-        }
-        Some(if axis_exp == Exp::ONE {
-            unit
-        } else {
-            unit.recip()
-        })
+        self.bases.unit_of(dimension)
     }
 
     fn find_prefix(&self, name: &str) -> Result<&Prefix, UnitError> {
@@ -534,23 +519,17 @@ impl UnitRegistry {
                 right: registry_id,
             }));
         }
-        let uncovered: Vec<(Dimension, Exp)> = dimension
-            .irreducible_factors()
-            .into_iter()
-            .filter(|(factor, _)| !self.bases.contains_key(factor))
-            .collect();
-        match uncovered.as_slice() {
-            [(axis, exp)] if *exp == Exp::ONE || *exp == -Exp::ONE => Ok(axis.clone()),
-            [] if dimension.is_irreducible() => Err(UnitError::DuplicateBase {
+        self.bases.axis_for(dimension).map_err(|err| match err {
+            AxisError::Taken(existing) => UnitError::DuplicateBase {
                 name: name.into(),
-                existing: self.bases[dimension].name.to_string(),
+                existing: existing.name.to_string(),
                 registry: self.name().into(),
-            }),
-            _ => Err(UnitError::InvalidBaseDimension {
+            },
+            AxisError::Invalid => UnitError::InvalidBaseDimension {
                 name: name.into(),
                 registry: self.name().into(),
-            }),
-        }
+            },
+        })
     }
 
     fn validate_scale(&self, name: &str, scale: f64) -> Result<Scale, UnitError> {
@@ -841,11 +820,7 @@ impl UnitRegistry {
     /// it, point units measured on it, and base units of compound dimensions whose other
     /// factors include the axis `atom` is the base unit of.
     fn dependents(&self, atom: &UnitAtom) -> Vec<String> {
-        let axis = self
-            .bases
-            .iter()
-            .find(|(_, base)| base.id == atom.id)
-            .map(|(axis, _)| axis);
+        let axis = self.bases.axis_of(atom);
         let mut names: Vec<String> = self
             .entries
             .values()
@@ -907,7 +882,7 @@ impl UnitRegistry {
         }
         if let Entry::Delta(atom) = &entry {
             if matches!(atom.kind, AtomKind::Base) {
-                self.bases.retain(|_, base| base.id != atom.id);
+                self.bases.remove(atom);
             }
             self.prefixed.remove_stem(atom.id);
         }

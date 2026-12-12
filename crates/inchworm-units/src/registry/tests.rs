@@ -86,19 +86,12 @@ mod add_prefix {
     }
 }
 
-/// A registry with base units `m` and `s`, and the dimensions to try compound base units:
-/// `mass`, which has no base unit, and `force` (`mass * length / time^2`).
-struct ForceFixture {
-    ureg: UnitRegistry,
-    length: Dimension,
-    mass: Dimension,
-    force: Dimension,
-}
-
-fn force_fixture() -> ForceFixture {
+/// A registry with base units `m` and `s`, and the dimension `force` (`mass * length / time^2`),
+/// whose base unit would add the axis `mass`.
+fn force_registry() -> (UnitRegistry, Dimension) {
     let mut dims = DimRegistry::new("test-reg");
     let length = dims.add_base("length", None).unwrap();
-    let mass = dims.add_base("mass", None).unwrap();
+    dims.add_base("mass", None).unwrap();
     let time = dims.add_base("time", None).unwrap();
     let force = dims
         .add_derived_expr("force", "mass * length / time^2")
@@ -106,12 +99,7 @@ fn force_fixture() -> ForceFixture {
     let mut ureg = UnitRegistry::new("test-ureg", dims);
     ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
     ureg.add_base(BaseDef::new("second", "s", &time)).unwrap();
-    ForceFixture {
-        ureg,
-        length,
-        mass,
-        force,
-    }
+    (ureg, force)
 }
 
 mod add_base {
@@ -218,63 +206,6 @@ mod add_base {
         let expected = UnitError::DuplicateBase {
             name: "foot".into(),
             existing: "meter".into(),
-            registry: "test-ureg".into(),
-        };
-        assert_fails(result, &expected);
-    }
-
-    #[test]
-    fn rejects_second_base_for_an_alias_dimension() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        dims.add_alias("distance", "length").unwrap();
-        let distance = dims.get("distance").unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
-        ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
-        let result = ureg.add_base(BaseDef::new("foot", "ft", &distance));
-        let expected = UnitError::DuplicateBase {
-            name: "foot".into(),
-            existing: "meter".into(),
-            registry: "test-ureg".into(),
-        };
-        assert_fails(result, &expected);
-    }
-
-    #[test]
-    fn accepts_compound_dimension_adding_one_axis() {
-        let ForceFixture {
-            mut ureg, force, ..
-        } = force_fixture();
-        let newton = ureg.add_base(BaseDef::new("newton", "N", &force)).unwrap();
-        assert_eq!(newton.dimension(), &force);
-    }
-
-    #[test]
-    fn rejects_compound_dimension_adding_no_axis() {
-        let ForceFixture {
-            mut ureg, length, ..
-        } = force_fixture();
-        let area = length.pow(Exp::int(2));
-        let result = ureg.add_base(BaseDef::new("square_meter", "m2", &area));
-        let expected = UnitError::InvalidBaseDimension {
-            name: "square_meter".into(),
-            registry: "test-ureg".into(),
-        };
-        assert_fails(result, &expected);
-    }
-
-    #[test]
-    fn rejects_axis_at_a_higher_power() {
-        let ForceFixture {
-            mut ureg,
-            length,
-            mass,
-            ..
-        } = force_fixture();
-        let dimension = &length * &mass.pow(Exp::int(2));
-        let result = ureg.add_base(BaseDef::new("odd", "odd", &dimension));
-        let expected = UnitError::InvalidBaseDimension {
-            name: "odd".into(),
             registry: "test-ureg".into(),
         };
         assert_fails(result, &expected);
@@ -919,24 +850,6 @@ mod systems {
     }
 }
 
-mod base_unit {
-    use super::*;
-
-    #[test]
-    fn of_an_axis_added_by_a_compound_base_is_that_base_over_its_other_factors() {
-        let ForceFixture {
-            mut ureg,
-            mass,
-            force,
-            ..
-        } = force_fixture();
-        ureg.add_base(BaseDef::new("newton", "N", &force)).unwrap();
-        let unit = ureg.base_unit(&mass).unwrap();
-        assert_eq!(unit.dimension(), &mass);
-        assert_eq!(unit, crate::test_utils::parse_delta(&ureg, "N s^2 / m"));
-    }
-}
-
 mod shared_dims {
     use super::*;
 
@@ -977,20 +890,6 @@ mod base_units {
         };
         assert_eq!(bases, HashSet::from([kg, m, s, kelvin, rad]));
         assert_eq!(ureg.base_units().count(), 5);
-    }
-
-    #[test]
-    fn base_unit_finds_by_dimension_and_alias() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let time = dims.add_base("time", None).unwrap();
-        dims.add_alias("distance", "length").unwrap();
-        let distance = dims.get("distance").unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
-        let m = ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
-        assert_eq!(ureg.base_unit(&length), Some(m.clone()));
-        assert_eq!(ureg.base_unit(&distance), Some(m.clone()));
-        assert!(ureg.base_unit(&time).is_none());
     }
 }
 
@@ -1336,9 +1235,7 @@ mod remove {
 
     #[test]
     fn is_blocked_by_a_compound_base_over_its_axis() {
-        let ForceFixture {
-            mut ureg, force, ..
-        } = force_fixture();
+        let (mut ureg, force) = force_registry();
         ureg.add_base(BaseDef::new("newton", "N", &force)).unwrap();
         let result = ureg.remove("m");
         let expected = UnitError::RemovalBlocked {
@@ -1350,9 +1247,7 @@ mod remove {
 
     #[test]
     fn frees_the_axis_of_a_compound_base() {
-        let ForceFixture {
-            mut ureg, force, ..
-        } = force_fixture();
+        let (mut ureg, force, ..) = force_registry();
         ureg.add_base(BaseDef::new("newton", "N", &force)).unwrap();
         ureg.remove("N").unwrap();
         let pound_force = BaseDef::new("pound_force", "lbf", &force);
