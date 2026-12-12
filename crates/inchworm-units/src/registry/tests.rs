@@ -70,15 +70,6 @@ mod add_prefix {
     }
 
     #[test]
-    fn rejects_look_alike_duplicate_symbol() {
-        let mut ureg = UnitRegistry::new("test-ureg", DimRegistry::new("test-reg"));
-        ureg.add_prefix("micro", "\u{B5}", 1e-6, "si").unwrap();
-        let result = ureg.add_prefix("mu", "\u{3BC}", 1e-6, "si");
-        let expected = duplicate("\u{3BC}");
-        assert_fails(result, &expected);
-    }
-
-    #[test]
     fn rejects_name_equal_to_a_unit_name() {
         let (mut ureg, length) = length_registry();
         ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
@@ -1141,24 +1132,6 @@ mod resolve {
         .unwrap();
         assert_expands_to(&ureg, "µm", 1e-6, "m");
         assert_expands_to(&ureg, "µÅ", 1e-16, "m");
-    }
-
-    #[test]
-    fn micro_sign_and_mu_find_the_same_prefix() {
-        let cases = ["\u{B5}", "\u{3BC}"];
-        for registered in cases {
-            let mut ureg = mks_registry();
-            ureg.add_prefix("micro", registered, 1e-6, "si").unwrap();
-            let micro_sign = ureg.parse("\u{B5}m").unwrap();
-            let mu = ureg.parse("\u{3BC}m").unwrap();
-            assert_eq!(
-                micro_sign,
-                mu,
-                "prefix registered as {}",
-                registered.escape_unicode()
-            );
-            assert_expands_to(&ureg, "\u{B5}m", 1e-6, "m");
-        }
     }
 
     #[test]

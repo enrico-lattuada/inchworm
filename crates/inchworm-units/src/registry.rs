@@ -1,6 +1,7 @@
 //! [`UnitRegistry`]: the mutable, instance-based namespace that units are registered in,
 //! and the only place unit invariants are checked.
 
+mod prefix_table;
 mod prefixed_cache;
 
 use std::{
@@ -21,6 +22,7 @@ use crate::{
     scale::Scale,
 };
 
+use prefix_table::PrefixTable;
 use prefixed_cache::PrefixedCache;
 
 #[cfg(feature = "toml")]
@@ -184,8 +186,7 @@ pub struct UnitRegistry {
     /// Every symbol and alias, mapped to its unit's name (both look-alike folded).
     by_ident: HashMap<Box<str>, Box<str>>,
     bases: HashMap<Dimension, UnitAtom>,
-    prefixes: HashMap<Box<str>, Prefix>,
-    prefix_by_symbol: HashMap<Box<str>, Box<str>>,
+    prefixes: PrefixTable,
     prefixed: PrefixedCache,
     systems: BTreeMap<Box<str>, System>,
     default_system: Option<Box<str>>,
@@ -211,8 +212,7 @@ impl UnitRegistry {
             entries: HashMap::new(),
             by_ident: HashMap::new(),
             bases: HashMap::new(),
-            prefixes: HashMap::new(),
-            prefix_by_symbol: HashMap::new(),
+            prefixes: PrefixTable::default(),
             prefixed: PrefixedCache::default(),
             systems: BTreeMap::new(),
             default_system: None,
@@ -362,14 +362,8 @@ impl UnitRegistry {
     }
 
     fn find_prefix(&self, name: &str) -> Result<&Prefix, UnitError> {
-        let key = lookup_key(name);
         self.prefixes
-            .get(key.as_ref())
-            .or_else(|| {
-                self.prefix_by_symbol
-                    .get(key.as_ref())
-                    .and_then(|canonical| self.prefixes.get(canonical))
-            })
+            .find(name)
             .ok_or_else(|| UnitError::UnknownPrefix {
                 name: name.into(),
                 registry: self.name().into(),
@@ -477,10 +471,6 @@ impl UnitRegistry {
         self.entries.contains_key(key.as_ref()) || self.by_ident.contains_key(key.as_ref())
     }
 
-    fn is_prefix_name(&self, candidate: &str) -> bool {
-        self.prefixes.contains_key(lookup_key(candidate).as_ref())
-    }
-
     fn validate_unit(
         &self,
         name: &str,
@@ -498,14 +488,14 @@ impl UnitRegistry {
             registry: self.name().into(),
         };
 
-        if self.is_unit_taken(name) || self.is_prefix_name(name) {
+        if self.is_unit_taken(name) || self.prefixes.is_name(name) {
             return Err(duplicate(name));
         }
         if self.is_unit_taken(symbol) {
             return Err(duplicate(symbol));
         }
         for alias in aliases {
-            if self.is_unit_taken(alias) || self.is_prefix_name(alias) {
+            if self.is_unit_taken(alias) || self.prefixes.is_name(alias) {
                 return Err(duplicate(alias));
             }
         }
@@ -582,20 +572,15 @@ impl UnitRegistry {
         Ok(())
     }
 
-    fn is_prefix_taken(&self, candidate: &str) -> bool {
-        let key = lookup_key(candidate);
-        self.prefixes.contains_key(key.as_ref()) || self.prefix_by_symbol.contains_key(key.as_ref())
-    }
-
     fn validate_prefix(&self, name: &str, symbol: &str) -> Result<(), UnitError> {
         validate_ident(name)?;
         validate_ident(symbol)?;
-        if self.is_prefix_taken(name) || self.is_unit_taken(name) {
+        if self.prefixes.is_taken(name) || self.is_unit_taken(name) {
             Err(UnitError::DuplicateName {
                 name: name.into(),
                 registry: self.name().into(),
             })
-        } else if self.is_prefix_taken(symbol) {
+        } else if self.prefixes.is_taken(symbol) {
             Err(UnitError::DuplicateName {
                 name: symbol.into(),
                 registry: self.name().into(),
@@ -610,7 +595,7 @@ impl UnitRegistry {
     fn validate_prefix_families(&self, families: &[Box<str>]) -> Result<(), UnitError> {
         match families
             .iter()
-            .find(|family| !self.prefixes.values().any(|p| &p.family == *family))
+            .find(|family| !self.prefixes.has_family(family))
         {
             Some(family) => Err(UnitError::UnknownPrefixFamily {
                 family: family.to_string(),
@@ -843,16 +828,12 @@ impl UnitRegistry {
         self.validate_prefix(name, symbol)?;
         let scale = self.validate_scale(name, factor)?;
         validate_ident(family)?;
-        let prefix = Prefix {
+        self.prefixes.insert(Prefix {
             name: name.into(),
             symbol: symbol.into(),
             factor: scale,
             family: family.into(),
-        };
-        let key = lookup_key(name);
-        self.prefixes.insert(key.as_ref().into(), prefix);
-        self.prefix_by_symbol
-            .insert(lookup_key(symbol).into(), key.as_ref().into());
+        });
         Ok(())
     }
 
