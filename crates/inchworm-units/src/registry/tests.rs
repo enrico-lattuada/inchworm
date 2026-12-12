@@ -4,6 +4,34 @@ use crate::test_utils::{
 };
 use crate::{BaseDef, DerivedDef, PointDef};
 
+/// An empty registry `test-ureg`, on dimensions `test-reg` with the base dimension `length`.
+fn length_registry() -> (UnitRegistry, Dimension) {
+    let mut dims = DimRegistry::new("test-reg");
+    let length = dims.add_base("length", None).unwrap();
+    let ureg = UnitRegistry::new("test-ureg", dims);
+    (ureg, length)
+}
+
+/// The [`UnitError::DuplicateName`] for `name` in `test-ureg`.
+fn duplicate(name: &str) -> UnitError {
+    UnitError::DuplicateName {
+        name: name.into(),
+        registry: "test-ureg".into(),
+    }
+}
+
+/// Asserts that `result` fails with `expected`, compared with [`errors_match`].
+#[track_caller]
+fn assert_fails<T>(result: Result<T, UnitError>, expected: &UnitError) {
+    match result {
+        Ok(_) => panic!("result is ok while expecting error {expected:?}"),
+        Err(actual) => assert!(
+            errors_match(&actual, expected),
+            "got err: {actual:?}\nexpected: {expected:?}"
+        ),
+    }
+}
+
 #[test]
 fn registry_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
@@ -17,13 +45,13 @@ mod add_prefix {
     fn rejects_invalid_factor() {
         let mut ureg = UnitRegistry::new("test-ureg", DimRegistry::new("test-reg"));
         for factor in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MIN_POSITIVE / 2.0] {
-            let actual = ureg.add_prefix("x", "x", factor, "si").unwrap_err();
+            let result = ureg.add_prefix("x", "x", factor, "si");
             let expected = UnitError::InvalidScale {
                 name: "x".into(),
                 registry: "test-ureg".into(),
                 scale: factor,
             };
-            assert!(errors_match(&actual, &expected));
+            assert_fails(result, &expected);
         }
     }
 
@@ -31,57 +59,37 @@ mod add_prefix {
     fn rejects_duplicate_name() {
         let mut ureg = UnitRegistry::new("test-ureg", DimRegistry::new("test-reg"));
         ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
-        let actual = ureg.add_prefix("kilo", "K", 1e3, "si").unwrap_err();
-        let expected = UnitError::DuplicateName {
-            name: "kilo".into(),
-            registry: "test-ureg".into(),
-        };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(ureg.add_prefix("kilo", "K", 1e3, "si"), &duplicate("kilo"));
     }
 
     #[test]
     fn rejects_duplicate_symbol() {
         let mut ureg = UnitRegistry::new("test-ureg", DimRegistry::new("test-reg"));
         ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
-        let actual = ureg.add_prefix("kilo2", "k", 1e3, "si").unwrap_err();
-        let expected = UnitError::DuplicateName {
-            name: "k".into(),
-            registry: "test-ureg".into(),
-        };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(ureg.add_prefix("kilo2", "k", 1e3, "si"), &duplicate("k"));
     }
 
     #[test]
     fn rejects_look_alike_duplicate_symbol() {
         let mut ureg = UnitRegistry::new("test-ureg", DimRegistry::new("test-reg"));
         ureg.add_prefix("micro", "\u{B5}", 1e-6, "si").unwrap();
-        let actual = ureg.add_prefix("mu", "\u{3BC}", 1e-6, "si").unwrap_err();
-        let expected = UnitError::DuplicateName {
-            name: "\u{3BC}".into(),
-            registry: "test-ureg".into(),
-        };
-        assert!(errors_match(&actual, &expected));
+        let result = ureg.add_prefix("mu", "\u{3BC}", 1e-6, "si");
+        let expected = duplicate("\u{3BC}");
+        assert_fails(result, &expected);
     }
 
     #[test]
     fn rejects_name_equal_to_a_unit_name() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
-        let actual = ureg.add_prefix("meter", "mt", 2.0, "si").unwrap_err();
-        let expected = UnitError::DuplicateName {
-            name: "meter".into(),
-            registry: "test-ureg".into(),
-        };
-        assert!(errors_match(&actual, &expected));
+        let result = ureg.add_prefix("meter", "mt", 2.0, "si");
+        let expected = duplicate("meter");
+        assert_fails(result, &expected);
     }
 
     #[test]
     fn allows_symbol_equal_to_a_unit_symbol() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
         assert!(ureg.add_prefix("milli", "m", 1e-3, "si").is_ok());
     }
@@ -120,59 +128,36 @@ mod add_base {
 
     #[test]
     fn returns_unit_with_the_given_dimension() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         let meter = ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
         assert_eq!(meter.dimension(), &length);
     }
 
     #[test]
     fn rejects_duplicate_name() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
-        let actual = ureg
-            .add_base(BaseDef::new("meter", "M", &length))
-            .unwrap_err();
-        let expected = UnitError::DuplicateName {
-            name: "meter".into(),
-            registry: "test-ureg".into(),
-        };
-        assert!(errors_match(&actual, &expected));
+        let result = ureg.add_base(BaseDef::new("meter", "M", &length));
+        let expected = duplicate("meter");
+        assert_fails(result, &expected);
     }
 
     #[test]
     fn rejects_name_equal_to_a_prefix_name() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
-        let actual = ureg
-            .add_base(BaseDef::new("kilo", "kl", &length))
-            .unwrap_err();
-        let expected = UnitError::DuplicateName {
-            name: "kilo".into(),
-            registry: "test-ureg".into(),
-        };
-        assert!(errors_match(&actual, &expected));
+        let result = ureg.add_base(BaseDef::new("kilo", "kl", &length));
+        let expected = duplicate("kilo");
+        assert_fails(result, &expected);
     }
 
     #[test]
     fn rejects_duplicate_symbol() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
-        let actual = ureg
-            .add_base(BaseDef::new("distance", "m", &length))
-            .unwrap_err();
-        let expected = UnitError::DuplicateName {
-            name: "m".into(),
-            registry: "test-ureg".into(),
-        };
-        assert!(errors_match(&actual, &expected));
+        let result = ureg.add_base(BaseDef::new("distance", "m", &length));
+        let expected = duplicate("m");
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -182,35 +167,23 @@ mod add_base {
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         ureg.add_base(BaseDef::new("ohm", "\u{3A9}", &resistance))
             .unwrap();
-        let actual = ureg
-            .add_base(BaseDef::new("Ohm", "\u{2126}", &resistance))
-            .unwrap_err();
-        let expected = UnitError::DuplicateName {
-            name: "\u{2126}".into(),
-            registry: "test-ureg".into(),
-        };
-        assert!(errors_match(&actual, &expected));
+        let result = ureg.add_base(BaseDef::new("Ohm", "\u{2126}", &resistance));
+        let expected = duplicate("\u{2126}");
+        assert_fails(result, &expected);
     }
 
     #[test]
     fn rejects_name_equal_to_an_existing_symbol() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
-        let actual = ureg.add_base(BaseDef::new("m", "M", &length)).unwrap_err();
-        let expected = UnitError::DuplicateName {
-            name: "m".into(),
-            registry: "test-ureg".into(),
-        };
-        assert!(errors_match(&actual, &expected));
+        let result = ureg.add_base(BaseDef::new("m", "M", &length));
+        let expected = duplicate("m");
+        assert_fails(result, &expected);
     }
 
     #[test]
     fn allows_symbol_equal_to_a_prefix_symbol() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_prefix("milli", "m", 1e-3, "si").unwrap();
         let meter = ureg.add_base(BaseDef::new("meter", "m", &length).prefixes(&["si"]));
         assert!(meter.is_ok());
@@ -223,14 +196,12 @@ mod add_base {
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         let mut another_dims = DimRegistry::new("test-reg-2");
         let another_length = another_dims.add_base("length", None).unwrap();
-        let actual = ureg
-            .add_base(BaseDef::new("meter", "m", &another_length))
-            .unwrap_err();
+        let result = ureg.add_base(BaseDef::new("meter", "m", &another_length));
         let expected = UnitError::Dimension(DimensionError::CrossRegistry {
             left: dims_id,
             right: another_dims.id(),
         });
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -240,31 +211,25 @@ mod add_base {
         let time = dims.add_base("time", None).unwrap();
         let velocity = length.try_div(&time).unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
-        let actual = ureg
-            .add_base(BaseDef::new("miles_per_hour", "mph", &velocity))
-            .unwrap_err();
+        let result = ureg.add_base(BaseDef::new("miles_per_hour", "mph", &velocity));
         let expected = UnitError::InvalidBaseDimension {
             name: "miles_per_hour".into(),
             registry: "test-ureg".into(),
         };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
     }
 
     #[test]
     fn rejects_second_base_for_a_dimension() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
-        let actual = ureg
-            .add_base(BaseDef::new("foot", "ft", &length))
-            .unwrap_err();
+        let result = ureg.add_base(BaseDef::new("foot", "ft", &length));
         let expected = UnitError::DuplicateBase {
             name: "foot".into(),
             existing: "meter".into(),
             registry: "test-ureg".into(),
         };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -275,15 +240,13 @@ mod add_base {
         let distance = dims.get("distance").unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
-        let actual = ureg
-            .add_base(BaseDef::new("foot", "ft", &distance))
-            .unwrap_err();
+        let result = ureg.add_base(BaseDef::new("foot", "ft", &distance));
         let expected = UnitError::DuplicateBase {
             name: "foot".into(),
             existing: "meter".into(),
             registry: "test-ureg".into(),
         };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -301,14 +264,12 @@ mod add_base {
             mut ureg, length, ..
         } = force_fixture();
         let area = length.pow(Exp::int(2));
-        let actual = ureg
-            .add_base(BaseDef::new("square_meter", "m2", &area))
-            .unwrap_err();
+        let result = ureg.add_base(BaseDef::new("square_meter", "m2", &area));
         let expected = UnitError::InvalidBaseDimension {
             name: "square_meter".into(),
             registry: "test-ureg".into(),
         };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -320,14 +281,12 @@ mod add_base {
             ..
         } = force_fixture();
         let dimension = &length * &mass.pow(Exp::int(2));
-        let actual = ureg
-            .add_base(BaseDef::new("odd", "odd", &dimension))
-            .unwrap_err();
+        let result = ureg.add_base(BaseDef::new("odd", "odd", &dimension));
         let expected = UnitError::InvalidBaseDimension {
             name: "odd".into(),
             registry: "test-ureg".into(),
         };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
     }
 
     /// A registry with prefixes `kilo` (family `multiple`) and `milli` (family
@@ -355,44 +314,40 @@ mod add_base {
     #[test]
     fn prefixed_stem_refuses_families_it_does_not_list() {
         let ureg = gram_registry(&["multiple"]).unwrap();
-        let actual = ureg.parse("mg").unwrap_err();
+        let result = ureg.parse("mg");
         let expected = UnitError::PrefixNotAccepted {
             prefix: "milli".into(),
             family: "submultiple".into(),
             unit: "gram".into(),
             registry: "test-ureg".into(),
         };
-        assert!(errors_match(&actual, &expected), "{actual:?}");
+        assert_fails(result, &expected);
         // The base itself is registered directly, so it still resolves.
         assert_expands_to(&ureg, "kg", 1.0, "kg");
     }
 
     #[test]
     fn prefixed_base_must_take_its_own_prefix_family() {
-        let actual = gram_registry(&["submultiple"]).err().unwrap();
+        let result = gram_registry(&["submultiple"]);
         let expected = UnitError::PrefixNotAccepted {
             prefix: "kilo".into(),
             family: "multiple".into(),
             unit: "gram".into(),
             registry: "test-ureg".into(),
         };
-        assert!(errors_match(&actual, &expected), "{actual:?}");
+        assert_fails(result, &expected);
     }
 
     #[test]
     fn rejects_unknown_prefix_family() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_prefix("kilo", "k", 1e3, "multiple").unwrap();
-        let actual = ureg
-            .add_base(BaseDef::new("meter", "m", &length).prefixes(&["multple"]))
-            .unwrap_err();
+        let result = ureg.add_base(BaseDef::new("meter", "m", &length).prefixes(&["multple"]));
         let expected = UnitError::UnknownPrefixFamily {
             family: "multple".into(),
             registry: "test-ureg".into(),
         };
-        assert!(errors_match(&actual, &expected), "{actual:?}");
+        assert_fails(result, &expected);
     }
 }
 
@@ -422,9 +377,7 @@ mod add_prefixed_base {
 
     #[test]
     fn cgs_centimeter_is_the_base() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_prefix("centi", "c", 1e-2, "si").unwrap();
         let cm = ureg
             .add_base(
@@ -443,40 +396,32 @@ mod add_prefixed_base {
 
     #[test]
     fn rejects_unknown_prefix() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
-        let actual = ureg
-            .add_base(
-                BaseDef::new("meter", "m", &length)
-                    .prefixes(&["si"])
-                    .prefixed("2"),
-            )
-            .unwrap_err();
+        let (mut ureg, length) = length_registry();
+        let result = ureg.add_base(
+            BaseDef::new("meter", "m", &length)
+                .prefixes(&["si"])
+                .prefixed("2"),
+        );
         let expected = UnitError::UnknownPrefix {
             name: "2".into(),
             registry: "test-ureg".into(),
         };
-        assert!(errors_match(&actual, &expected))
+        assert_fails(result, &expected);
     }
 
     #[test]
     fn rejects_prefix_whose_reciprocal_underflows() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_prefix("huge", "H", 1e308, "si").unwrap();
-        let actual = ureg
-            .add_base(
-                BaseDef::new("meter", "m", &length)
-                    .prefixes(&["si"])
-                    .prefixed("huge"),
-            )
-            .unwrap_err();
+        let result = ureg.add_base(
+            BaseDef::new("meter", "m", &length)
+                .prefixes(&["si"])
+                .prefixed("huge"),
+        );
         let expected = UnitError::ScaleOutOfRange {
             unit: "meter".into(),
         };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
         assert!(ureg.get("hugemeter").is_none());
         assert!(ureg.get("meter").is_none());
         assert!(ureg.base_unit(&length).is_none());
@@ -491,18 +436,13 @@ mod add_prefixed_base {
         let g = ureg
             .add_base(BaseDef::new("gram", "g", &mass).prefixes(&["si"]))
             .unwrap();
-        let actual = ureg
-            .add_base(
-                BaseDef::new("gram", "g", &mass)
-                    .prefixes(&["si"])
-                    .prefixed("kilo"),
-            )
-            .unwrap_err();
-        let expected = UnitError::DuplicateName {
-            name: "gram".into(),
-            registry: "test-ureg".into(),
-        };
-        assert!(errors_match(&actual, &expected));
+        let result = ureg.add_base(
+            BaseDef::new("gram", "g", &mass)
+                .prefixes(&["si"])
+                .prefixed("kilo"),
+        );
+        let expected = duplicate("gram");
+        assert_fails(result, &expected);
         // No `kilogram` base was registered: gram is still the base of mass
         assert_eq!(ureg.base_unit(&mass), Some(g));
         // `kilogram` only resolves as the prefixed form of gram.
@@ -545,36 +485,30 @@ mod add_derived {
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         let cases = [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MIN_POSITIVE / 2.0];
         for scale in cases {
-            let actual = ureg
-                .add_derived(
-                    DerivedDef::new("invalid", "na", &DeltaUnit::dimensionless()).scale(scale),
-                )
-                .unwrap_err();
+            let result = ureg.add_derived(
+                DerivedDef::new("invalid", "na", &DeltaUnit::dimensionless()).scale(scale),
+            );
             let expected = UnitError::InvalidScale {
                 name: "invalid".into(),
-                registry: ureg.name().into(),
+                registry: "test-ureg".into(),
                 scale,
             };
-            assert!(errors_match(&actual, &expected));
+            assert_fails(result, &expected);
         }
     }
 
     #[test]
     fn rejects_scale_overflowing_definition() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         let meter = ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
         let huge = ureg
             .add_derived(DerivedDef::new("huge", "huge", &meter).scale(1e200))
             .unwrap();
-        let actual = ureg
-            .add_derived(DerivedDef::new("huger", "huger", &huge).scale(1e200))
-            .unwrap_err();
+        let result = ureg.add_derived(DerivedDef::new("huger", "huger", &huge).scale(1e200));
         let expected = UnitError::ScaleOutOfRange {
             unit: "huger".into(),
         };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
         assert!(ureg.get("huger").is_none());
     }
 
@@ -585,14 +519,12 @@ mod add_derived {
         let Some(Unit::Delta(m)) = other.get("m") else {
             panic!("m is not in the mks registry")
         };
-        let actual = ureg
-            .add_derived(DerivedDef::new("distance", "dist", &m))
-            .unwrap_err();
+        let result = ureg.add_derived(DerivedDef::new("distance", "dist", &m));
         let expected = UnitError::CrossRegistry {
             left: ureg.id(),
             right: other.id(),
         };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -627,13 +559,13 @@ mod add_derived {
             ),
         ];
         for (def, scale) in cases {
-            let actual = ureg.add_derived(def).unwrap_err();
+            let result = ureg.add_derived(def);
             let expected = UnitError::InvalidScale {
                 name: "x".into(),
                 registry: "test-ureg".into(),
                 scale,
             };
-            assert!(errors_match(&actual, &expected), "{actual:?}");
+            assert_fails(result, &expected);
         }
     }
 }
@@ -663,20 +595,18 @@ mod add_point {
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         let cases = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
         for offset in cases {
-            let actual = ureg
-                .add_point(PointDef::new(
-                    "invalid",
-                    "na",
-                    &DeltaUnit::dimensionless(),
-                    offset,
-                ))
-                .unwrap_err();
+            let result = ureg.add_point(PointDef::new(
+                "invalid",
+                "na",
+                &DeltaUnit::dimensionless(),
+                offset,
+            ));
             let expected = UnitError::NonFiniteOffset {
                 name: "invalid".into(),
                 registry: ureg.name().into(),
                 offset,
             };
-            assert!(errors_match(&actual, &expected));
+            assert_fails(result, &expected);
         }
     }
 
@@ -687,14 +617,12 @@ mod add_point {
         let Some(Unit::Delta(m)) = other.get("m") else {
             panic!("m is not in the mks registry")
         };
-        let actual = ureg
-            .add_point(PointDef::new("distance", "dist", &m, 0.0))
-            .unwrap_err();
+        let result = ureg.add_point(PointDef::new("distance", "dist", &m, 0.0));
         let expected = UnitError::CrossRegistry {
             left: ureg.id(),
             right: other.id(),
         };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
     }
 }
 
@@ -772,21 +700,14 @@ mod aliases {
         DerivedDef::new("x", "X", &DeltaUnit::dimensionless())
     }
 
-    fn duplicate(name: &str) -> UnitError {
-        UnitError::DuplicateName {
-            name: name.into(),
-            registry: "test-ureg".into(),
-        }
-    }
-
     #[test]
     fn rejects_invalid_alias() {
         let mut ureg = alias_registry();
-        let actual = ureg.add_derived(x_def().alias("bad name")).unwrap_err();
+        let result = ureg.add_derived(x_def().alias("bad name"));
         let expected = UnitError::InvalidName {
             name: "bad name".into(),
         };
-        assert!(errors_match(&actual, &expected), "{actual:?}");
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -795,11 +716,7 @@ mod aliases {
         let meter = ureg.get("m");
         let cases = ["m", "meter", "metre"]; // a symbol, a name, an alias
         for alias in cases {
-            let actual = ureg.add_derived(x_def().alias(alias)).unwrap_err();
-            assert!(
-                errors_match(&actual, &duplicate(alias)),
-                "{alias}: {actual:?}"
-            );
+            assert_fails(ureg.add_derived(x_def().alias(alias)), &duplicate(alias));
         }
         assert_eq!(ureg.get("m"), meter);
     }
@@ -807,8 +724,7 @@ mod aliases {
     #[test]
     fn rejects_prefix_name_alias() {
         let mut ureg = alias_registry();
-        let actual = ureg.add_derived(x_def().alias("kilo")).unwrap_err();
-        assert!(errors_match(&actual, &duplicate("kilo")), "{actual:?}");
+        assert_fails(ureg.add_derived(x_def().alias("kilo")), &duplicate("kilo"));
     }
 
     #[test]
@@ -820,11 +736,7 @@ mod aliases {
             (x_def().alias("X"), "X"), // its own symbol
         ];
         for (def, alias) in cases {
-            let actual = ureg.add_derived(def).unwrap_err();
-            assert!(
-                errors_match(&actual, &duplicate(alias)),
-                "{alias}: {actual:?}"
-            );
+            assert_fails(ureg.add_derived(def), &duplicate(alias));
         }
     }
 
@@ -832,13 +744,13 @@ mod aliases {
     fn rejects_folded_duplicate_alias() {
         let mut ureg = alias_registry();
         // Against the registry: the angstrom alias U+212B folds to U+00C5.
-        let actual = ureg.add_derived(x_def().alias("\u{C5}")).unwrap_err();
-        assert!(errors_match(&actual, &duplicate("\u{C5}")), "{actual:?}");
+        let result = ureg.add_derived(x_def().alias("\u{C5}"));
+        let expected = duplicate("\u{C5}");
+        assert_fails(result, &expected);
         // Within the definition: micro sign U+00B5 and Greek mu U+03BC fold together.
-        let actual = ureg
-            .add_derived(x_def().alias("\u{B5}x").alias("\u{3BC}x"))
-            .unwrap_err();
-        assert!(errors_match(&actual, &duplicate("\u{3BC}x")), "{actual:?}");
+        let result = ureg.add_derived(x_def().alias("\u{B5}x").alias("\u{3BC}x"));
+        let expected = duplicate("\u{3BC}x");
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -862,11 +774,7 @@ mod aliases {
                 .prefixes(&["si"])
                 .alias(alias)
                 .prefixed("kilo");
-            let actual = ureg.add_base(def).unwrap_err();
-            assert!(
-                errors_match(&actual, &duplicate(alias)),
-                "{alias}: {actual:?}"
-            );
+            assert_fails(ureg.add_base(def), &duplicate(alias));
         }
         assert!(ureg.base_unit(&mass).is_none());
         assert!(ureg.get("gram").is_none());
@@ -978,36 +886,31 @@ mod systems {
     #[test]
     fn rejects_unknown_default() {
         let mut ureg = registry();
-        let actual = ureg.set_default_system("SI").unwrap_err();
+        let result = ureg.set_default_system("SI");
         let expected = UnitError::UnknownSystem {
             name: "SI".into(),
             registry: "test-ureg".into(),
         };
-        assert!(errors_match(&actual, &expected), "{actual:?}");
+        assert_fails(result, &expected);
     }
 
     #[test]
     fn rejects_duplicate_name() {
         let mut ureg = registry();
         ureg.add_system(cgs(&ureg)).unwrap();
-        let actual = ureg.add_system(System::new("CGS")).unwrap_err();
-        let expected = UnitError::DuplicateName {
-            name: "CGS".into(),
-            registry: "test-ureg".into(),
-        };
-        assert!(errors_match(&actual, &expected), "{actual:?}");
+        assert_fails(ureg.add_system(System::new("CGS")), &duplicate("CGS"));
     }
 
     #[test]
     fn rejects_unit_of_a_dimension_that_is_not_irreducible() {
         let mut ureg = registry();
         let system = System::new("odd").unit(&parse_delta(&ureg, "m/s"));
-        let actual = ureg.add_system(system).unwrap_err();
+        let result = ureg.add_system(system);
         let expected = UnitError::InvalidSystemUnit {
             system: "odd".into(),
             unit: "m/s".into(),
         };
-        assert!(errors_match(&actual, &expected), "{actual:?}");
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -1016,13 +919,13 @@ mod systems {
         let system = System::new("odd")
             .unit(&parse_delta(&ureg, "cm"))
             .unit(&parse_delta(&ureg, "ft"));
-        let actual = ureg.add_system(system).unwrap_err();
+        let result = ureg.add_system(system);
         let expected = UnitError::DuplicateSystemUnit {
             system: "odd".into(),
             unit: "ft".into(),
             existing: "cm".into(),
         };
-        assert!(errors_match(&actual, &expected), "{actual:?}");
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -1031,13 +934,13 @@ mod systems {
         let system = System::new("odd")
             .preferred(&parse_delta(&ureg, "N"))
             .preferred(&parse_delta(&ureg, "dyn"));
-        let actual = ureg.add_system(system).unwrap_err();
+        let result = ureg.add_system(system);
         let expected = UnitError::DuplicateSystemUnit {
             system: "odd".into(),
             unit: "dyn".into(),
             existing: "N".into(),
         };
-        assert!(errors_match(&actual, &expected), "{actual:?}");
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -1054,20 +957,18 @@ mod systems {
 
     #[test]
     fn blocks_removing_a_unit_a_system_uses() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_prefix("centi", "c", 1e-2, "si").unwrap();
         ureg.add_base(BaseDef::new("meter", "m", &length).prefixes(&["si"]))
             .unwrap();
         let system = System::new("CGS").unit(&parse_delta(&ureg, "cm"));
         ureg.add_system(system).unwrap();
-        let actual = ureg.remove("m").unwrap_err();
+        let result = ureg.remove("m");
         let expected = UnitError::RemovalBlocked {
             name: "meter".into(),
             dependents: vec!["system CGS".into()],
         };
-        assert!(errors_match(&actual, &expected), "{actual:?}");
+        assert_fails(result, &expected);
     }
 }
 
@@ -1277,12 +1178,12 @@ mod resolve {
             ("kdelta_degF", "delta_deg_Fahrenheit"),
         ];
         for (expr, stem) in cases {
-            let actual = ureg.parse(expr).unwrap_err();
+            let result = ureg.parse(expr);
             let expected = UnitError::NotPrefixable {
                 name: stem.into(),
                 registry: ureg.name().into(),
             };
-            assert!(errors_match(&actual, &expected), "{expr}: {actual:?}");
+            assert_fails(result, &expected);
         }
     }
 
@@ -1291,12 +1192,12 @@ mod resolve {
         let ureg = mks_registry();
         let cases = ["xm", "kfoo"];
         for expr in cases {
-            let actual = ureg.parse(expr).unwrap_err();
+            let result = ureg.parse(expr);
             let expected = UnitError::UnknownUnit {
                 name: expr.into(),
                 registry: ureg.name().into(),
             };
-            assert!(errors_match(&actual, &expected), "{expr}: {actual:?}");
+            assert_fails(result, &expected);
         }
     }
 
@@ -1313,11 +1214,11 @@ mod resolve {
                 .prefixes(&["si"]),
         )
         .unwrap();
-        let actual = ureg.parse("Qgnt").unwrap_err();
+        let result = ureg.parse("Qgnt");
         let expected = UnitError::ScaleOutOfRange {
             unit: "quettagiant".into(),
         };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
         assert!(ureg.parse("gnt").is_ok());
     }
 
@@ -1340,13 +1241,11 @@ mod resolve {
     #[test]
     fn rejects_point_definition() {
         let mut ureg = mks_registry();
-        let actual = ureg
-            .add_derived(DerivedDef::from_expr("x", "X", "degC").prefixes(&["si"]))
-            .unwrap_err();
+        let result = ureg.add_derived(DerivedDef::from_expr("x", "X", "degC").prefixes(&["si"]));
         let expected = UnitError::NotComposable {
             name: "degree_Celsius".into(),
         };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -1416,9 +1315,7 @@ mod remove {
 
     #[test]
     fn unused_base_has_no_dependents() {
-        let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mut ureg = UnitRegistry::new("test-ureg", dims);
+        let (mut ureg, length) = length_registry();
         ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
         assert!(dependents_of(&ureg, "m").is_empty());
     }
@@ -1448,12 +1345,12 @@ mod remove {
     #[test]
     fn blocked_by_dependents() {
         let mut ureg = mks_registry();
-        let actual = ureg.remove("m").unwrap_err();
+        let result = ureg.remove("m");
         let expected = UnitError::RemovalBlocked {
             name: "meter".into(),
             dependents: vec!["joule".into()],
         };
-        assert!(errors_match(&actual, &expected))
+        assert_fails(result, &expected);
     }
 
     #[test]
@@ -1519,12 +1416,12 @@ mod remove {
             mut ureg, force, ..
         } = force_fixture();
         ureg.add_base(BaseDef::new("newton", "N", &force)).unwrap();
-        let actual = ureg.remove("m").unwrap_err();
+        let result = ureg.remove("m");
         let expected = UnitError::RemovalBlocked {
             name: "meter".into(),
             dependents: vec!["newton".into()],
         };
-        assert!(errors_match(&actual, &expected));
+        assert_fails(result, &expected);
     }
 
     #[test]
