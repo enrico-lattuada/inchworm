@@ -3,9 +3,10 @@
 
 mod prefix_table;
 mod prefixed_cache;
+mod systems;
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     sync::Arc,
 };
 
@@ -24,6 +25,7 @@ use crate::{
 
 use prefix_table::PrefixTable;
 use prefixed_cache::PrefixedCache;
+use systems::{Systems, check_units};
 
 #[cfg(feature = "toml")]
 use crate::loader::load_registry;
@@ -188,8 +190,7 @@ pub struct UnitRegistry {
     bases: HashMap<Dimension, UnitAtom>,
     prefixes: PrefixTable,
     prefixed: PrefixedCache,
-    systems: BTreeMap<Box<str>, System>,
-    default_system: Option<Box<str>>,
+    systems: Systems,
 }
 
 // ---- instantiation ----
@@ -214,8 +215,7 @@ impl UnitRegistry {
             bases: HashMap::new(),
             prefixes: PrefixTable::default(),
             prefixed: PrefixedCache::default(),
-            systems: BTreeMap::new(),
-            default_system: None,
+            systems: Systems::default(),
         }
     }
 
@@ -857,7 +857,7 @@ impl UnitRegistry {
             .collect();
         names.extend(
             self.systems
-                .values()
+                .iter()
                 .filter(|system| {
                     system
                         .units()
@@ -915,15 +915,6 @@ impl UnitRegistry {
     }
 }
 
-/// The first unit in `units` whose dimension equals an earlier one's, with that earlier unit.
-fn first_shared_dimension(units: &[DeltaUnit]) -> Option<(&DeltaUnit, &DeltaUnit)> {
-    let mut seen: HashMap<&Dimension, &DeltaUnit> = HashMap::new();
-    units.iter().find_map(|unit| {
-        seen.insert(unit.dimension(), unit)
-            .map(|earlier| (unit, earlier))
-    })
-}
-
 // ---- systems ----
 impl UnitRegistry {
     /// Adds `system`, which [`system`](Self::system) then finds by its name.
@@ -939,7 +930,7 @@ impl UnitRegistry {
     /// its preferred units a dimension.
     pub fn add_system(&mut self, system: System) -> Result<(), UnitError> {
         validate_ident(system.name())?;
-        if self.systems.contains_key(system.name()) {
+        if self.systems.get(system.name()).is_some() {
             return Err(UnitError::DuplicateName {
                 name: system.name().into(),
                 registry: self.name().into(),
@@ -948,24 +939,8 @@ impl UnitRegistry {
         for unit in system.units().iter().chain(system.preferred_units()) {
             self.validate_registry(unit)?;
         }
-        for unit in system.units() {
-            if !unit.dimension().is_irreducible() {
-                return Err(UnitError::InvalidSystemUnit {
-                    system: system.name().into(),
-                    unit: unit.to_string(),
-                });
-            }
-        }
-        for units in [system.units(), system.preferred_units()] {
-            if let Some((unit, existing)) = first_shared_dimension(units) {
-                return Err(UnitError::DuplicateSystemUnit {
-                    system: system.name().into(),
-                    unit: unit.to_string(),
-                    existing: existing.to_string(),
-                });
-            }
-        }
-        self.systems.insert(system.name().into(), system);
+        check_units(&system)?;
+        self.systems.insert(system);
         Ok(())
     }
 
@@ -974,20 +949,18 @@ impl UnitRegistry {
     }
 
     pub fn default_system(&self) -> Option<&System> {
-        self.default_system
-            .as_deref()
-            .and_then(|name| self.systems.get(name))
+        self.systems.default_system()
     }
 
     pub fn set_default_system(&mut self, name: &str) -> Result<(), UnitError> {
-        if !self.systems.contains_key(name) {
-            return Err(UnitError::UnknownSystem {
+        if !self.systems.set_default(name) {
+            Err(UnitError::UnknownSystem {
                 name: name.into(),
                 registry: self.name().into(),
-            });
+            })
+        } else {
+            Ok(())
         }
-        self.default_system = Some(name.into());
-        Ok(())
     }
 }
 

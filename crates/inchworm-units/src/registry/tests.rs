@@ -858,23 +858,6 @@ mod systems {
     }
 
     #[test]
-    fn finds_an_added_system_by_name() {
-        let mut ureg = registry();
-        ureg.add_system(cgs(&ureg)).unwrap();
-        assert_eq!(ureg.system("CGS").unwrap().units().len(), 2);
-        assert!(ureg.system("SI").is_none());
-    }
-
-    #[test]
-    fn has_no_default_until_one_is_set() {
-        let mut ureg = registry();
-        ureg.add_system(cgs(&ureg)).unwrap();
-        assert!(ureg.default_system().is_none());
-        ureg.set_default_system("CGS").unwrap();
-        assert_eq!(ureg.default_system().unwrap().name(), "CGS");
-    }
-
-    #[test]
     fn rejects_unknown_default() {
         let mut ureg = registry();
         let result = ureg.set_default_system("SI");
@@ -893,18 +876,6 @@ mod systems {
     }
 
     #[test]
-    fn rejects_unit_of_a_dimension_that_is_not_irreducible() {
-        let mut ureg = registry();
-        let system = System::new("odd").unit(&parse_delta(&ureg, "m/s"));
-        let result = ureg.add_system(system);
-        let expected = UnitError::InvalidSystemUnit {
-            system: "odd".into(),
-            unit: "m/s".into(),
-        };
-        assert_fails(result, &expected);
-    }
-
-    #[test]
     fn rejects_two_units_for_one_axis() {
         let mut ureg = registry();
         let system = System::new("odd")
@@ -915,21 +886,6 @@ mod systems {
             system: "odd".into(),
             unit: "ft".into(),
             existing: "cm".into(),
-        };
-        assert_fails(result, &expected);
-    }
-
-    #[test]
-    fn rejects_two_preferred_units_for_one_dimension() {
-        let mut ureg = registry();
-        let system = System::new("odd")
-            .preferred(&parse_delta(&ureg, "N"))
-            .preferred(&parse_delta(&ureg, "dyn"));
-        let result = ureg.add_system(system);
-        let expected = UnitError::DuplicateSystemUnit {
-            system: "odd".into(),
-            unit: "dyn".into(),
-            existing: "N".into(),
         };
         assert_fails(result, &expected);
     }
