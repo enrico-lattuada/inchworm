@@ -1,7 +1,7 @@
 //! [`UnitRegistry`]: the mutable, instance-based namespace that units are registered in,
 //! and the only place unit invariants are checked.
 
-mod prefixed;
+mod prefixed_cache;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -21,7 +21,7 @@ use crate::{
     scale::Scale,
 };
 
-use prefixed::PrefixedCache;
+use prefixed_cache::PrefixedCache;
 
 #[cfg(feature = "toml")]
 use crate::loader::load_registry;
