@@ -1402,12 +1402,7 @@ mod remove {
         };
         let joule_id = joule.id;
         ureg.remove("J").unwrap();
-        assert!(
-            !ureg
-                .prefixed_read()
-                .keys()
-                .any(|(stem, _)| *stem == joule_id)
-        );
+        assert!(!ureg.prefixed.has_stem(joule_id));
     }
 
     #[test]

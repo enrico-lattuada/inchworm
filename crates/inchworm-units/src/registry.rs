@@ -1,9 +1,11 @@
 //! [`UnitRegistry`]: the mutable, instance-based namespace that units are registered in,
 //! and the only place unit invariants are checked.
 
+mod prefixed;
+
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
+    sync::Arc,
 };
 
 use inchworm_dimensions::{DimRegistry, Dimension, DimensionError, Exp};
@@ -18,6 +20,8 @@ use crate::{
     prefix::Prefix,
     scale::Scale,
 };
+
+use prefixed::PrefixedCache;
 
 #[cfg(feature = "toml")]
 use crate::loader::load_registry;
@@ -107,10 +111,6 @@ impl Entry {
     }
 }
 
-/// Interned prefixed atoms, keyed by (stem id, prefix name), so `km`, `kilometer`,
-/// and `kmeter` share one atom.
-type PrefixedCache = HashMap<(UnitId, Box<str>), UnitAtom>;
-
 /// A mutable namespace and factory for named units.
 ///
 /// Instance-based: multiple registries coexist. Units from different
@@ -186,7 +186,7 @@ pub struct UnitRegistry {
     bases: HashMap<Dimension, UnitAtom>,
     prefixes: HashMap<Box<str>, Prefix>,
     prefix_by_symbol: HashMap<Box<str>, Box<str>>,
-    prefixed: RwLock<PrefixedCache>,
+    prefixed: PrefixedCache,
     systems: BTreeMap<Box<str>, System>,
     default_system: Option<Box<str>>,
 }
@@ -213,7 +213,7 @@ impl UnitRegistry {
             bases: HashMap::new(),
             prefixes: HashMap::new(),
             prefix_by_symbol: HashMap::new(),
-            prefixed: RwLock::new(HashMap::new()),
+            prefixed: PrefixedCache::default(),
             systems: BTreeMap::new(),
             default_system: None,
         }
@@ -735,10 +735,7 @@ impl UnitRegistry {
             def.prefix_families(),
             def.aliases(),
         );
-        self.prefixed
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert((stem.id, prefix.name.clone()), atom.clone());
+        self.prefixed.insert(stem.id, &prefix.name, atom.clone());
         Ok(base)
     }
 
@@ -931,10 +928,7 @@ impl UnitRegistry {
             if matches!(atom.kind, AtomKind::Base) {
                 self.bases.retain(|_, base| base.id != atom.id);
             }
-            self.prefixed
-                .get_mut()
-                .unwrap_or_else(PoisonError::into_inner)
-                .retain(|(stem, _), _| stem != &atom.id);
+            self.prefixed.remove_stem(atom.id);
         }
         Ok(Some(entry.to_unit()))
     }
@@ -1018,30 +1012,12 @@ impl UnitRegistry {
 
 // ---- prefix cache ----
 impl UnitRegistry {
-    // `prefixed` is a memo of interned atoms. It grows under the lock and is pruned only by
-    // `remove`, under `&mut self`, so it is still consistent after a thread panics while
-    // holding the lock.
-    fn prefixed_read(&self) -> RwLockReadGuard<'_, PrefixedCache> {
-        self.prefixed.read().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn prefixed_write(&self) -> RwLockWriteGuard<'_, PrefixedCache> {
-        self.prefixed
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
     fn prefixed_atom(&self, prefix: &Prefix, stem: &UnitAtom) -> Result<UnitAtom, UnitError> {
-        let key = (stem.id, prefix.name.clone());
-        if let Some(atom) = self.prefixed_read().get(&key) {
-            return Ok(atom.clone());
-        }
-        let atom_name = format!("{}{}", prefix.name, stem.name);
-        let expansion = Expansion::new(&atom_name, &DeltaUnit::from_atom(stem), prefix.factor)?;
-        Ok(self
-            .prefixed_write()
-            .entry(key)
-            .or_insert_with(|| {
+        self.prefixed
+            .get_or_try_insert_with(stem.id, &prefix.name, || {
+                let atom_name = format!("{}{}", prefix.name, stem.name);
+                let expansion =
+                    Expansion::new(&atom_name, &DeltaUnit::from_atom(stem), prefix.factor)?;
                 let data = AtomData {
                     id: UnitId::next(),
                     registry_id: self.id,
@@ -1052,9 +1028,8 @@ impl UnitRegistry {
                     kind: AtomKind::Derived(Box::new(expansion)),
                     aliases: Box::default(),
                 };
-                UnitAtom::new(data)
+                Ok(UnitAtom::new(data))
             })
-            .clone())
     }
 }
 
