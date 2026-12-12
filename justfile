@@ -33,6 +33,7 @@ doc:
 
 # Check dependencies' licenses, advisories, bans and sources.
 deny:
+    cargo update --dry-run
     cargo deny fetch
     cargo deny check
 
