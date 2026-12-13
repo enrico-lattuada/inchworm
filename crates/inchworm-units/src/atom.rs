@@ -1,12 +1,10 @@
 //! Atom identity and registration records.
 //!
-//! An [`UnitAtom`](crate::atom::UnitAtom) (`Arc<AtomData>`) is the crate's unit of
-//! registered identity: every base or derived unit added to a
-//! [`UnitRegistry`](crate::UnitRegistry) becomes one, tagged with a
-//! process-unique [`UnitId`] and the [`UnitRegistryId`] of the registry that
-//! created it. [`Unit`](crate::Unit) values hold [`Arc`](std::sync::Arc)
-//! clones of the atoms in their factors, so they stay valid independent of
-//! the registry's own lifetime.
+//! An [`UnitAtom`] (`Arc<AtomData>`) is the crate's unit of registered identity: every base or
+//! derived unit added to a [`UnitRegistry`](crate::UnitRegistry) becomes one, tagged with a
+//! process-unique [`UnitId`] and the [`UnitRegistryId`] of the registry that created it.
+//! [`Unit`](crate::Unit) values hold [`Arc`] clones of the atoms in their factors, so they stay
+//! valid independent of the registry's own lifetime.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;

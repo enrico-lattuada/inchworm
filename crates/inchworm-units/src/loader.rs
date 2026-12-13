@@ -21,7 +21,7 @@ pub(crate) struct UnitFile {
     /// `[prefix.<family>]` entries.
     #[serde(default)]
     pub prefix: BTreeMap<String, BTreeMap<String, PrefixEntry>>,
-    /// [`prefix_union`] entries.
+    /// `[prefix_union]` entries.
     #[serde(default)]
     pub prefix_union: BTreeMap<String, Vec<String>>,
     /// `[base]` entries.

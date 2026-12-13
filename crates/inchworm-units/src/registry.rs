@@ -510,8 +510,7 @@ impl UnitRegistry {
     /// Returns [`UnitError::ScaleOutOfRange`] if a prefixed base's stem scale (the reciprocal of
     /// the prefix factor) overflows or underflows.
     /// Returns [`UnitError::Dimension`] wrapping
-    /// [`DimensionError::CrossRegistry`](inchworm_dimensions::DimensionError::CrossRegistry)
-    /// if the dimension comes from another dimension registry.
+    /// [`DimensionError::CrossRegistry`] if the dimension comes from another dimension registry.
     /// Returns [`UnitError::InvalidBaseDimension`] if the dimension does not add exactly one
     /// irreducible dimension without a base unit, at power 1 or -1.
     /// Returns [`UnitError::DuplicateBase`] if the dimension is irreducible and already has a base
