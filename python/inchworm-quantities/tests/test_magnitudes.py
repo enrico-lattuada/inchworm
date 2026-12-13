@@ -1,0 +1,157 @@
+"""Magnitudes other than float: arrays, fractions, NumPy scalars."""
+
+import copy
+import subprocess
+import sys
+from collections.abc import Callable
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+from inchworm_quantities import (
+    CompatRule,
+    Quantity,
+    QuantityError,
+    UnitError,
+    allow,
+    get_default_registry,
+)
+
+Operation = Callable[[Callable[[float, str], Quantity]], Quantity]
+
+# Each operation builds its quantities with `make`, so it runs once with float magnitudes and once
+# with arrays of them.
+OPERATIONS: dict[str, Operation] = {
+    "to": lambda make: make(1.5, "km").to("m"),
+    "to, with an offset": lambda make: make(20, "degC").to("degF"),
+    "add, converting": lambda make: make(1, "km") + make(500, "m"),
+    "sub, converting": lambda make: make(1, "km") - make(500, "m"),
+    "reading plus difference": lambda make: make(20, "degC") + make(5, "delta_degC"),
+    "difference plus reading": lambda make: make(5, "delta_degC") + make(20, "degC"),
+    "reading minus reading": lambda make: make(20, "degC") - make(68, "degF"),
+    "mul": lambda make: make(3, "km") * make(2, "h"),
+    "div": lambda make: make(3, "km") / make(2, "h"),
+    "mul by a number": lambda make: make(3, "km") * 2,
+    "div by a number": lambda make: make(3, "km") / 2,
+    "number times": lambda make: 2 * make(3, "km"),
+    "number over": lambda make: 2 / make(4, "s"),
+    "neg": lambda make: -make(3, "km"),
+}
+
+# Operations that fail, with the error that they raise.
+FAILURES: dict[str, Operation] = {
+    "reading plus reading": lambda make: make(20, "degC") + make(5, "degC"),
+    "difference minus reading": lambda make: make(5, "delta_degC") - make(20, "degC"),
+    "scaled reading": lambda make: make(20, "degC") * 2,
+    "negated reading": lambda make: -make(20, "degC"),
+    "incompatible": lambda make: make(1, "m") + make(1, "s"),
+    "partially compatible": lambda make: make(1, "rad/s").to("1/s"),
+}
+
+
+def floats(magnitude: float, unit: str) -> Quantity:
+    return Quantity(magnitude, unit)
+
+
+def arrays(magnitude: float, unit: str) -> Quantity:
+    return Quantity(np.full(3, float(magnitude)), unit)
+
+
+@pytest.mark.parametrize("operation", OPERATIONS.values(), ids=OPERATIONS.keys())
+def test_arrays_follow_the_rules_of_floats(operation: Operation):
+    expected = operation(floats)
+    actual = operation(arrays)
+    assert actual.unit == expected.unit
+    np.testing.assert_array_equal(actual.magnitude, np.full(3, expected.magnitude))
+
+
+@pytest.mark.parametrize("operation", FAILURES.values(), ids=FAILURES.keys())
+def test_arrays_fail_as_floats_do(operation: Operation):
+    with pytest.raises((QuantityError, UnitError)) as expected:
+        operation(floats)
+    with pytest.raises(expected.type) as actual:
+        operation(arrays)
+    assert str(actual.value) == str(expected.value)
+
+
+def test_arrays_follow_the_policy():
+    with allow(CompatRule.all_partial()):
+        actual = arrays(2, "rad/s").to("1/s")
+    np.testing.assert_array_equal(actual.magnitude, [2.0, 2.0, 2.0])
+
+
+def test_arrays_follow_systems():
+    cgs = get_default_registry().system("CGS")
+    assert cgs is not None
+    actual = arrays(1, "N").to_system(cgs)
+    assert actual.unit == floats(1, "N").to_system(cgs).unit
+    np.testing.assert_allclose(actual.magnitude, [1e5, 1e5, 1e5])
+
+
+def test_magnitudes_keep_their_type():
+    assert type(Quantity(2, "m").magnitude) is float
+    assert type(Quantity(np.float64(2), "m").magnitude) is float
+    assert type(Quantity(np.float32(2), "m").magnitude) is np.float32
+    assert Quantity(Fraction(1, 3), "m").magnitude == Fraction(1, 3)
+    array = np.arange(3.0)
+    assert Quantity(array, "m").magnitude is array  # shared, not copied
+
+
+def test_fractions_stay_exact_until_a_conversion_scales_them():
+    third = Quantity(Fraction(1, 3), "m")
+    half = (third + Quantity(Fraction(1, 6), "m")).magnitude
+    assert type(half) is Fraction and half == Fraction(1, 2)
+    assert type(third.to("m").magnitude) is Fraction
+    assert type(third.to("cm").magnitude) is float
+    assert Quantity(Fraction(1, 2), "km").to("m") == Quantity(500, "m")
+
+
+@pytest.mark.parametrize("value", ["3", b"3", None, [1, 2], (1, 2), {"a": 1}])
+def test_rejects_values_that_are_not_magnitudes(value: object):
+    with pytest.raises(TypeError, match="numpy.asarray"):
+        Quantity(value, "m")  # type: ignore[arg-type]
+
+
+def test_python_errors_propagate():
+    with pytest.raises(ValueError, match="broadcast"):
+        Quantity(np.arange(2.0), "m") + Quantity(np.arange(3.0), "m")
+
+
+def test_an_array_on_the_left_gives_a_quantity():
+    product = np.arange(3.0) * Quantity(2, "m")
+    assert isinstance(product, Quantity)
+    np.testing.assert_array_equal(product.magnitude, [0.0, 2.0, 4.0])
+    quotient = np.arange(1.0, 4.0) / Quantity(2, "s")
+    assert quotient.unit == Quantity(1, "1/s").unit
+
+
+def test_comparisons_are_not_supported_yet():
+    distance = arrays(1, "m")
+    with pytest.raises(TypeError, match="== is not supported yet"):
+        _ = distance == arrays(1, "m")
+    with pytest.raises(TypeError, match="is_close is not supported yet"):
+        distance.is_close(distance)
+    with pytest.raises(TypeError, match="physical_cmp is not supported yet"):
+        distance.physical_cmp(distance)
+
+
+def test_copies_copy_the_magnitude():
+    array = np.arange(3.0)
+    distance = Quantity(array, "m")
+    for copied in [copy.copy(distance), copy.deepcopy(distance)]:
+        assert copied.magnitude is not array
+        np.testing.assert_array_equal(copied.magnitude, array)
+        assert copied.unit == distance.unit
+
+
+def test_text_forms():
+    distance = Quantity(np.array([1.0, 2.0]), "km")
+    assert str(distance) == "[1. 2.] km"
+    assert repr(distance) == "Quantity(array([1., 2.]), 'km')"
+    assert str(Quantity(Fraction(1, 2), "1")) == "1/2"
+
+
+def test_importing_does_not_import_numpy():
+    code = "import sys, inchworm_quantities; assert 'numpy' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True)

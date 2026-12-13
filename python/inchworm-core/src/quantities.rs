@@ -1,16 +1,25 @@
 //! Bindings for `inchworm-quantities`: `Quantity`, `QuantityError`, the global compatibility
 //! policy, and the scope variable behind `allow`.
 
+mod lazy;
+
 use std::cmp::Ordering;
 
 use inchworm_quantities::{CompatPolicy, Quantity, QuantityError, global_policy};
-use inchworm_units::Unit;
-use pyo3::{prelude::*, sync::PyOnceLock, types::IntoPyDict};
+use inchworm_units::{DeltaUnit, Unit, UnitError};
+use pyo3::{
+    exceptions::PyTypeError,
+    prelude::*,
+    sync::PyOnceLock,
+    types::{IntoPyDict, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple},
+};
 
 use crate::{
     dimensions::PyCompatPolicy,
     units::{PySystem, PyUnit, PyUnitRegistry, UnitLike, get_default_registry},
 };
+
+use lazy::Lazy;
 
 mod exceptions {
     use pyo3::{create_exception, exceptions::PyValueError};
@@ -48,24 +57,152 @@ fn scope_var(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     Ok(var.bind(py))
 }
 
-/// A magnitude in a unit.
-#[pyclass(name = "Quantity", module = "inchworm_quantities", frozen, eq)]
-#[derive(Clone, PartialEq)]
-pub struct PyQuantity(pub Quantity<f64>);
+/// A quantity by its magnitude: a float, computed in Rust, or any other Python value (an array,
+/// a `Fraction`), computed with its own operators.
+enum Inner {
+    Float(Quantity<f64>),
+    Object(Quantity<Py<PyAny>>),
+}
 
-/// The right operand of `*` and `/`: a quantity, a unit, or a number.
+/// A magnitude in a unit.
+#[pyclass(name = "Quantity", module = "inchworm_quantities", frozen)]
+pub struct PyQuantity(Inner);
+
+/// A magnitude as Python gives it: a float for `int` and `float` instances, the value itself
+/// otherwise.
+enum Value {
+    Float(f64),
+    Object(Py<PyAny>),
+}
+
+impl Value {
+    /// The magnitude `value` gives, by its type.
+    ///
+    /// # Errors
+    ///
+    /// Returns `TypeError` for a value that cannot be a magnitude: `str`, `bytes`, `None`, a
+    /// `list`/`tuple`, a `dict`.
+    fn new(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if value.is_instance_of::<PyFloat>() || value.is_instance_of::<PyInt>() {
+            return Ok(Self::Float(value.extract()?));
+        }
+        if value.is_none()
+            || value.is_instance_of::<PyString>()
+            || value.is_instance_of::<PyBytes>()
+            || value.is_instance_of::<PyList>()
+            || value.is_instance_of::<PyTuple>()
+            || value.is_instance_of::<PyDict>()
+        {
+            return Err(PyTypeError::new_err(format!(
+                "a magnitude must be a number or an array, not {}; for a list, pass numpy.asarray(...)",
+                value.get_type().name()?
+            )));
+        }
+        Ok(Self::Object(value.clone().unbind()))
+    }
+}
+
+/// The right operand of `*` and `/`: a quantity, a unit, or a dimensionless magnitude.
 #[derive(FromPyObject)]
 enum Operand<'py> {
     Quantity(PyRef<'py, PyQuantity>),
     Unit(PyRef<'py, PyUnit>),
-    Number(f64),
+    Value(Bound<'py, PyAny>),
+}
+
+impl PyQuantity {
+    /// `float` on two float quantities; else `lazy`, done by Python.
+    fn binary(
+        &self,
+        rhs: &Self,
+        py: Python<'_>,
+        float: impl FnOnce(&Quantity<f64>, &Quantity<f64>) -> Result<Quantity<f64>, QuantityError>,
+        lazy: impl FnOnce(&Quantity<Lazy>, &Quantity<Lazy>) -> Result<Quantity<Lazy>, QuantityError>,
+    ) -> PyResult<Self> {
+        if let (Inner::Float(a), Inner::Float(b)) = (&self.0, &rhs.0) {
+            return float(a, b).map(|q| Self(Inner::Float(q))).map_err(to_py);
+        }
+        let result = lazy(&self.lazy(Lazy::Left), &rhs.lazy(Lazy::Right)).map_err(to_py)?;
+        Self::evaluate(&result, &self.magnitude_py(py), Some(&rhs.magnitude_py(py)))
+    }
+
+    /// A quantity of `magnitude` in `unit`.
+    fn with(magnitude: Value, unit: Unit) -> Self {
+        match magnitude {
+            Value::Float(n) => Self(Inner::Float(Quantity::new(n, unit))),
+            Value::Object(obj) => Self(Inner::Object(Quantity::new(obj, unit))),
+        }
+    }
+
+    /// The unit, whatever the magnitude.
+    fn unit_ref(&self) -> &Unit {
+        match &self.0 {
+            Inner::Float(q) => q.unit(),
+            Inner::Object(q) => q.unit(),
+        }
+    }
+
+    /// The magnitude as a Python value.
+    fn magnitude_py<'py>(&self, py: Python<'py>) -> Bound<'py, PyAny> {
+        match &self.0 {
+            Inner::Float(q) => PyFloat::new(py, *q.magnitude()).into_any(),
+            Inner::Object(q) => q.magnitude().bind(py).clone(),
+        }
+    }
+
+    /// This quantity with the magnitude `slot`, for a Rust operation to record arithmetic on.
+    fn lazy(&self, slot: Lazy) -> Quantity<Lazy> {
+        Quantity::new(slot, self.unit_ref().clone())
+    }
+
+    /// The quantity `result` describes, its arithmetic done on `left` and `right`.
+    fn evaluate(
+        result: &Quantity<Lazy>,
+        left: &Bound<'_, PyAny>,
+        right: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let magnitude = result.magnitude().eval(left, right)?;
+        Ok(Self::with(Value::new(&magnitude)?, result.unit().clone()))
+    }
+
+    /// `float` on a float quantity; else `lazy`, done by Python.
+    fn unary(
+        &self,
+        py: Python<'_>,
+        float: impl FnOnce(&Quantity<f64>) -> Result<Quantity<f64>, QuantityError>,
+        lazy: impl FnOnce(&Quantity<Lazy>) -> Result<Quantity<Lazy>, QuantityError>,
+    ) -> PyResult<Self> {
+        if let Inner::Float(a) = &self.0 {
+            return float(a).map(|q| Self(Inner::Float(q))).map_err(to_py);
+        }
+        let result = lazy(&self.lazy(Lazy::Left)).map_err(to_py)?;
+        Self::evaluate(&result, &self.magnitude_py(py), None)
+    }
+
+    /// A dimensionless quantity of `value`: the operand of `q * value` and `value / q`.
+    fn dimensionless(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self::with(
+            Value::new(value)?,
+            Unit::Delta(DeltaUnit::dimensionless()),
+        ))
+    }
+
+    /// The float quantity, or a `TypeError` naming `what` for any other magnitude.
+    fn float(&self, what: &str) -> PyResult<&Quantity<f64>> {
+        match &self.0 {
+            Inner::Float(q) => Ok(q),
+            Inner::Object(_) => Err(PyTypeError::new_err(format!(
+                "{what} is not supported yet for magnitudes other than float"
+            ))),
+        }
+    }
 }
 
 #[pymethods]
 impl PyQuantity {
     #[new]
-    fn new(py: Python<'_>, magnitude: f64, unit: UnitLike<'_>) -> PyResult<Self> {
-        Ok(Self(Quantity::new(magnitude, unit.resolve(py)?)))
+    fn new(py: Python<'_>, magnitude: &Bound<'_, PyAny>, unit: UnitLike<'_>) -> PyResult<Self> {
+        Ok(Self::with(Value::new(magnitude)?, unit.resolve(py)?))
     }
 
     /// The quantity a text describes: a magnitude, a space, then a unit (`"9.81 m/s^2"`), in
@@ -78,20 +215,20 @@ impl PyQuantity {
             None => get_default_registry(py)?,
         };
         Quantity::parse(&registry.borrow(py).0, text)
-            .map(Self)
+            .map(|q| Self(Inner::Float(q)))
             .map_err(to_py)
     }
 
-    /// The magnitude, in `unit`.
+    /// The magnitude, in `unit`: a float, or the value the quantity was made with (not a copy).
     #[getter]
-    fn magnitude(&self) -> f64 {
-        *self.0.magnitude()
+    fn magnitude<'py>(&self, py: Python<'py>) -> Bound<'py, PyAny> {
+        self.magnitude_py(py)
     }
 
     /// The unit the magnitude is expressed in.
     #[getter]
     fn unit(&self) -> PyUnit {
-        PyUnit(self.0.unit().clone())
+        PyUnit(self.unit_ref().clone())
     }
 
     /// This quantity in `unit`, a unit or the name of one in the default registry: `5 km` to `m`
@@ -106,17 +243,23 @@ impl PyQuantity {
     ) -> PyResult<Self> {
         let unit = unit.resolve(py)?;
         let policy = policy_or_effective(py, policy)?;
-        self.0.to_with(&unit, &policy).map(Self).map_err(to_py)
+        self.unary(
+            py,
+            |q| q.to_with(&unit, &policy),
+            |q| q.to_with(&unit, &policy),
+        )
     }
 
     /// `self + rhs`, with `policy`, if given, replacing the global policy and the active scopes.
     #[pyo3(signature = (rhs, *, policy = None))]
     fn add(&self, py: Python<'_>, rhs: &Self, policy: Option<&PyCompatPolicy>) -> PyResult<Self> {
         let policy = policy_or_effective(py, policy)?;
-        self.0
-            .try_add_with(&rhs.0, &policy)
-            .map(Self)
-            .map_err(to_py)
+        self.binary(
+            rhs,
+            py,
+            |a, b| a.try_add_with(b, &policy),
+            |a, b| a.try_add_with(b, &policy),
+        )
     }
 
     fn __add__(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
@@ -127,96 +270,148 @@ impl PyQuantity {
     #[pyo3(signature = (rhs, *, policy = None))]
     fn sub(&self, py: Python<'_>, rhs: &Self, policy: Option<&PyCompatPolicy>) -> PyResult<Self> {
         let policy = policy_or_effective(py, policy)?;
-        self.0
-            .try_sub_with(&rhs.0, &policy)
-            .map(Self)
-            .map_err(to_py)
+        self.binary(
+            rhs,
+            py,
+            |a, b| a.try_sub_with(b, &policy),
+            |a, b| a.try_sub_with(b, &policy),
+        )
     }
 
     fn __sub__(&self, py: Python<'_>, rhs: &Self) -> PyResult<Self> {
         self.sub(py, rhs, None)
     }
 
-    fn __mul__(&self, rhs: Operand<'_>) -> PyResult<Self> {
+    fn __mul__(&self, py: Python<'_>, rhs: Operand<'_>) -> PyResult<Self> {
         match rhs {
-            Operand::Quantity(q) => self.0.try_mul(&q.0).map(Self).map_err(to_py),
-            Operand::Number(n) => self.0.try_mul_scalar(n).map(Self).map_err(to_py),
-            Operand::Unit(unit) => self
-                .0
-                .try_mul(&Quantity::new(1.0, unit.0.clone()))
-                .map(Self)
-                .map_err(to_py),
+            Operand::Quantity(q) => self.binary(&q, py, |a, b| a.try_mul(b), |a, b| a.try_mul(b)),
+            Operand::Unit(unit) => self.unary(
+                py,
+                |q| times_unit(q, &unit.0, Unit::try_mul),
+                |q| times_unit(q, &unit.0, Unit::try_mul),
+            ),
+            Operand::Value(value) => match Value::new(&value)? {
+                Value::Float(n) => self.unary(py, |q| q.try_mul_scalar(n), |q| q.try_mul_scalar(n)),
+                Value::Object(_) => {
+                    let rhs = Self::dimensionless(&value)?;
+                    self.binary(&rhs, py, |a, b| a.try_mul(b), |a, b| a.try_mul(b))
+                }
+            },
         }
     }
 
-    fn __truediv__(&self, rhs: Operand<'_>) -> PyResult<Self> {
+    fn __truediv__(&self, py: Python<'_>, rhs: Operand<'_>) -> PyResult<Self> {
         match rhs {
-            Operand::Quantity(q) => self.0.try_div(&q.0).map(Self).map_err(to_py),
-            Operand::Number(n) => self.0.try_div_scalar(n).map(Self).map_err(to_py),
-            Operand::Unit(unit) => self
-                .0
-                .try_div(&Quantity::new(1.0, unit.0.clone()))
-                .map(Self)
-                .map_err(to_py),
+            Operand::Quantity(q) => self.binary(&q, py, |a, b| a.try_div(b), |a, b| a.try_div(b)),
+            Operand::Unit(unit) => self.unary(
+                py,
+                |q| times_unit(q, &unit.0, Unit::try_div),
+                |q| times_unit(q, &unit.0, Unit::try_div),
+            ),
+            Operand::Value(value) => match Value::new(&value)? {
+                Value::Float(n) => self.unary(py, |q| q.try_div_scalar(n), |q| q.try_div_scalar(n)),
+                Value::Object(_) => {
+                    let rhs = Self::dimensionless(&value)?;
+                    self.binary(&rhs, py, |a, b| a.try_div(b), |a, b| a.try_div(b))
+                }
+            },
         }
     }
 
-    fn __rmul__(&self, lhs: f64) -> PyResult<Self> {
-        self.0.try_mul_scalar(lhs).map(Self).map_err(to_py)
+    fn __rmul__(&self, py: Python<'_>, lhs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        match Value::new(lhs)? {
+            Value::Float(n) => self.unary(py, |q| q.try_mul_scalar(n), |q| q.try_mul_scalar(n)),
+            Value::Object(_) => {
+                Self::dimensionless(lhs)?.binary(self, py, |a, b| a.try_mul(b), |a, b| a.try_mul(b))
+            }
+        }
     }
 
-    fn __rtruediv__(&self, lhs: f64) -> PyResult<Self> {
-        self.0.try_scalar_div(lhs).map(Self).map_err(to_py)
+    fn __rtruediv__(&self, py: Python<'_>, lhs: &Bound<'_, PyAny>) -> PyResult<Self> {
+        match Value::new(lhs)? {
+            Value::Float(n) => self.unary(py, |q| q.try_scalar_div(n), |q| q.try_scalar_div(n)),
+            Value::Object(_) => {
+                Self::dimensionless(lhs)?.binary(self, py, |a, b| a.try_div(b), |a, b| a.try_div(b))
+            }
+        }
     }
 
-    fn __neg__(&self) -> PyResult<Self> {
-        self.0.try_neg().map(Self).map_err(to_py)
+    fn __neg__(&self, py: Python<'_>) -> PyResult<Self> {
+        self.unary(py, |q| q.try_neg(), |q| q.try_neg())
+    }
+
+    /// Structural equality: the same magnitude in the same unit (`1 km != 1000 m`; see
+    /// `is_close`). Not supported yet for magnitudes other than float.
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let Ok(other) = other.cast::<Self>() else {
+            return Ok(false);
+        };
+        Ok(self.float("==")? == other.get().float("==")?)
     }
 
     /// Whether `self` and `other` are physically equal within the tolerances. False for quantities
     /// that do not compare.
     #[pyo3(signature = (other, *, rel_tol = 1e-9, abs_tol = 0.0))]
-    fn is_close(&self, other: &Self, rel_tol: f64, abs_tol: f64) -> bool {
-        self.0.is_close(&other.0, rel_tol, abs_tol)
+    fn is_close(&self, other: &Self, rel_tol: f64, abs_tol: f64) -> PyResult<bool> {
+        let (a, b) = (self.float("is_close")?, other.float("is_close")?);
+        Ok(a.is_close(b, rel_tol, abs_tol))
     }
 
     /// -1, 0, or 1 as `self` is physically less than, equal to, or greater than `other`; `None`
     /// when they do not compare (incompatible dimensions, a reading and a difference, NaN).
-    fn physical_cmp(&self, other: &Self) -> Option<i8> {
-        self.0.physical_cmp(&other.0).map(|cmp| match cmp {
+    fn physical_cmp(&self, other: &Self) -> PyResult<Option<i8>> {
+        let (a, b) = (self.float("physical_cmp")?, other.float("physical_cmp")?);
+        Ok(a.physical_cmp(b).map(|cmp| match cmp {
             Ordering::Less => -1,
             Ordering::Equal => 0,
             Ordering::Greater => 1,
-        })
+        }))
     }
 
     /// This quantity in `system`'s units. A reading is returned unchanged.
-    fn to_system(&self, system: &PySystem) -> PyResult<Self> {
-        self.0.to_system(&system.0).map(Self).map_err(to_py)
+    fn to_system(&self, py: Python<'_>, system: &PySystem) -> PyResult<Self> {
+        self.unary(py, |q| q.to_system(&system.0), |q| q.to_system(&system.0))
     }
 
     /// This quantity in `system`'s preferred unit for its dimension, or unchanged if there is
     /// none. A reading is returned unchanged.
-    fn to_preferred(&self, system: &PySystem) -> PyResult<Self> {
-        self.0.to_preferred(&system.0).map(Self).map_err(to_py)
+    fn to_preferred(&self, py: Python<'_>, system: &PySystem) -> PyResult<Self> {
+        self.unary(
+            py,
+            |q| q.to_preferred(&system.0),
+            |q| q.to_preferred(&system.0),
+        )
     }
 
-    fn __str__(&self) -> String {
-        self.0.to_string()
+    fn __str__(&self, py: Python<'_>) -> PyResult<String> {
+        match &self.0 {
+            Inner::Float(q) => Ok(q.to_string()),
+            Inner::Object(q) => {
+                let magnitude = q.magnitude().bind(py).str()?.to_string();
+                Ok(Quantity::new(magnitude, q.unit().clone()).to_string())
+            }
+        }
     }
 
-    fn __repr__(&self) -> String {
-        format!("Quantity('{}')", self.0)
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        match &self.0 {
+            Inner::Float(q) => Ok(format!("Quantity('{q}')")),
+            Inner::Object(q) => Ok(format!(
+                "Quantity({}, '{}')",
+                q.magnitude().bind(py).repr()?,
+                q.unit()
+            )),
+        }
     }
 
-    /// `format(q, spec)`: the magnitude formatted with `spec` as a float, then the unit; a `#`
+    /// `format(q, spec)`: the magnitude formatted with `spec`, then the unit; a `#`
     /// in `spec` shows the unit in its pretty form.
     fn __format__(&self, py: Python<'_>, spec: &str) -> PyResult<String> {
         let magnitude = py
             .import("builtins")?
-            .call_method1("format", (self.magnitude(), spec))?
+            .call_method1("format", (self.magnitude_py(py), spec))?
             .extract::<String>()?;
-        let unit = match self.0.unit() {
+        let unit = match self.unit_ref() {
             Unit::Delta(d) if d.factors().is_empty() => "".into(),
             unit => {
                 if spec.contains('#') {
@@ -229,15 +424,60 @@ impl PyQuantity {
         Ok(format!("{magnitude}{unit}"))
     }
 
-    /// `self`: a quantity is immutable, so a copy can be the same object.
-    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
+    /// For a float magnitude, `self`: such a quantity is immutable. Otherwise a quantity with a
+    /// copy of the magnitude.
+    fn __copy__(slf: Bound<'_, Self>) -> PyResult<Bound<'_, Self>> {
+        let py = slf.py();
+        let copied = match &slf.get().0 {
+            Inner::Float(_) => return Ok(slf),
+            Inner::Object(q) => py.import("copy")?.call_method1("copy", (q.magnitude(),))?,
+        };
+        let unit = slf.get().unit_ref().clone();
+        Bound::new(
+            py,
+            Self(Inner::Object(Quantity::new(copied.unbind(), unit))),
+        )
     }
 
-    /// `self`: a quantity is immutable, so a deep copy can be the same object.
-    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
-        slf
+    /// For a float magnitude, `self`: such a quantity is immutable. Otherwise a quantity with a
+    /// deep copy of the magnitude.
+    fn __deepcopy__<'py>(
+        slf: Bound<'py, Self>,
+        memo: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        let py = slf.py();
+        let copied = match &slf.get().0 {
+            Inner::Float(_) => return Ok(slf),
+            Inner::Object(q) => py
+                .import("copy")?
+                .call_method1("deepcopy", (q.magnitude(), memo))?,
+        };
+        let unit = slf.get().unit_ref().clone();
+        Bound::new(
+            py,
+            Self(Inner::Object(Quantity::new(copied.unbind(), unit))),
+        )
     }
+
+    /// `None`: NumPy then leaves `ndarray * quantity` to `Quantity.__rmul__` instead of making
+    /// an array of quantities. Until NumPy's functions are supported.
+    #[classattr]
+    fn __array_ufunc__(py: Python<'_>) -> Py<PyAny> {
+        py.None()
+    }
+}
+
+/// `q` with its unit combined with `unit` by `combine` (`Unit::try_mul` or `Unit::try_div`), and
+/// its magnitude unchanged: `q * unit` and `q / unit`.
+fn times_unit<M: Clone>(
+    q: &Quantity<M>,
+    unit: &Unit,
+    combine: fn(&Unit, &Unit) -> Result<Unit, UnitError>,
+) -> Result<Quantity<M>, QuantityError> {
+    Ok(Quantity::new(
+        q.magnitude().clone(),
+        combine(q.unit(), unit)?,
+    ))
 }
 
 /// `policy` if given; otherwise the global policy plus the rules of the active scopes.
