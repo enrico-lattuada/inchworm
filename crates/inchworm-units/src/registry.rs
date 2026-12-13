@@ -18,12 +18,11 @@ use crate::{
     def::Definition,
     fold::lookup_key,
     parse::{UnitExpression, parse_definition, parse_unit_expr, validate_ident},
-    prefix::Prefix,
     scale::Scale,
 };
 
 use bases::{AxisError, Bases};
-use prefix_table::PrefixTable;
+use prefix_table::{Prefix, PrefixTable};
 use prefixed_cache::PrefixedCache;
 use systems::{Systems, check_units};
 use unit_table::{Entry, UnitTable};

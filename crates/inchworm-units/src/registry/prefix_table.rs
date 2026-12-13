@@ -1,8 +1,22 @@
-//! [`PrefixTable`]: a registry's prefixes, by name and by symbol.
+//! [`Prefix`] and [`PrefixTable`]: a registry's prefixes, by name and by symbol.
 
 use std::collections::HashMap;
 
-use crate::{fold::lookup_key, prefix::Prefix};
+use crate::{fold::lookup_key, scale::Scale};
+
+/// A named multiplicative prefix (e.g., SI's "kilo") that combines with a
+/// prefixable unit atom to lazily derive a new, interned atom.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Prefix {
+    /// Prefix name, e.g. "kilo".
+    pub(super) name: Box<str>,
+    /// Prefix symbol, e.g. "k".
+    pub(super) symbol: Box<str>,
+    /// Multiplicative factor, e.g. `1e3`.
+    pub(super) factor: Scale,
+    /// The family the prefix belongs to; units list the families they take.
+    pub(super) family: Box<str>,
+}
 
 /// The prefixes of a registry. Every name and symbol is taken once, look-alikes folded, and
 /// every symbol finds its prefix.
@@ -61,7 +75,6 @@ impl PrefixTable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scale::Scale;
 
     /// A prefix `name`/`symbol` of `family`, with factor 1000.
     fn prefix(name: &str, symbol: &str, family: &str) -> Prefix {
