@@ -377,7 +377,8 @@ impl DimRegistry {
     ///
     /// # Errors
     ///
-    /// Returns [`DimensionError::DefinitionFile`] if the TOML file cannot be read or deserialized correctly.
+    /// Returns [`DimensionError::Io`] if the file cannot be read.
+    /// Returns [`DimensionError::DefinitionFile`] if the file is not UTF-8 or cannot be deserialized correctly.
     /// Returns [`DimensionError::UnknownDimension`] if any dimension referenced by the source was never defined.
     /// Returns [`DimensionError::DuplicateName`] if duplicate names are found in the source.
     /// Returns [`DimensionError::CyclicDefinition`] if cyclic definitions are found in the source.
@@ -387,7 +388,11 @@ impl DimRegistry {
     /// Returns [`DimensionError::ZeroDenominator`] if any exponents' denominators in the source definitions are zero.
     #[cfg(feature = "toml")]
     pub fn from_toml_file(path: &std::path::Path) -> Result<Self, DimensionError> {
-        let src = std::fs::read_to_string(path)
+        let bytes = std::fs::read(path).map_err(|source| DimensionError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let src = String::from_utf8(bytes)
             .map_err(|e| DimensionError::DefinitionFile(format!("{}: {e}", path.display())))?;
         load_registry(&src)
     }
@@ -1205,12 +1210,27 @@ mod tests {
         }
 
         #[test]
-        fn propagates_io_error_for_missing_file() {
-            let bad_path = std::env::temp_dir().join("nonexistent.toml");
+        fn reports_a_missing_file_as_io() {
+            let path = std::env::temp_dir().join("inchworm-nonexistent.toml");
+            let Err(DimensionError::Io {
+                path: reported,
+                source,
+            }) = DimRegistry::from_toml_file(&path)
+            else {
+                panic!("expected an Io error");
+            };
+            assert_eq!(reported, path);
+            assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+        }
+
+        #[test]
+        fn reports_a_file_that_is_not_utf8_as_invalid() {
+            let mut file = tempfile::NamedTempFile::new().unwrap();
+            file.write_all(b"schema = 1\n\xFF").unwrap();
             assert!(matches!(
-                DimRegistry::from_toml_file(bad_path.as_path()),
+                DimRegistry::from_toml_file(file.path()),
                 Err(DimensionError::DefinitionFile(_))
-            ))
+            ));
         }
     }
 

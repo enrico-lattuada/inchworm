@@ -1225,13 +1225,25 @@ mod from_toml_file {
     }
 
     #[test]
-    fn reports_missing_file_with_its_path() {
+    fn reports_a_missing_file_as_io() {
         let path = std::env::temp_dir().join("inchworm-nonexistent.toml");
-        let Err(UnitError::DefinitionFile(message)) = UnitRegistry::from_toml_file(&path, dims())
+        let Err(UnitError::Io {
+            path: reported,
+            source,
+        }) = UnitRegistry::from_toml_file(&path, dims())
         else {
-            panic!("expected a DefinitionFile error");
+            panic!("expected an Io error");
         };
-        assert!(message.contains(&path.display().to_string()), "{message}");
+        assert_eq!(reported, path);
+        assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn reports_a_file_that_is_not_utf8_as_invalid() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(b"schema = 1\n\xFF").unwrap();
+        let result = UnitRegistry::from_toml_file(file.path(), dims());
+        assert!(matches!(result, Err(UnitError::DefinitionFile(_))));
     }
 }
 

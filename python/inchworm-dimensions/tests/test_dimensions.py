@@ -157,8 +157,10 @@ def test_loads_toml_definitions(tmp_path: Path):
     assert DimensionRegistry.from_toml_file(str(path)).get("velocity") is not None
     with pytest.raises(DimensionError, match="definition file"):
         DimensionRegistry.from_toml("schema = ")
-    with pytest.raises(DimensionError, match="missing.toml"):
-        DimensionRegistry.from_toml_file(tmp_path / "missing.toml")
+    missing = tmp_path / "missing.toml"
+    with pytest.raises(FileNotFoundError) as raised:
+        DimensionRegistry.from_toml_file(missing)
+    assert raised.value.filename == str(missing)
 
 
 def test_immutable_values_copy_as_themselves(mechanics: DimensionRegistry):

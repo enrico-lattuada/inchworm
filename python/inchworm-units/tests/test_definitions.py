@@ -113,3 +113,7 @@ def test_loads_toml_definitions(tmp_path: Path):
     assert UnitRegistry.from_toml_file(path, dims()).get("h") is not None
     with pytest.raises(UnitError, match="definition file"):
         UnitRegistry.from_toml("schema = ", dims())
+    missing = tmp_path / "missing.toml"
+    with pytest.raises(FileNotFoundError) as raised:
+        UnitRegistry.from_toml_file(missing, dims())
+    assert raised.value.filename == str(missing)

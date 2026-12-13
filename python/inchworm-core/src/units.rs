@@ -25,6 +25,7 @@ use exceptions::UnitError as PyUnitError;
 pub(crate) fn to_py(err: UnitError) -> PyErr {
     match err {
         UnitError::Dimension(err) => crate::dimensions::to_py(err),
+        UnitError::Io { path, source } => crate::io_error_to_py(path, source),
         err => PyUnitError::new_err(err.to_string()),
     }
 }

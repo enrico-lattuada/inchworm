@@ -173,12 +173,20 @@ pub enum UnitError {
         dependents: Vec<String>,
     },
 
-    /// A TOML definition file or string couldn't be read or deserialized;
-    /// the message describes what went wrong. Only constructed when the
-    /// `toml` feature is enabled.
+    /// A TOML definition file or string couldn't be deserialized, or the file isn't UTF-8;
+    /// the message describes what went wrong. Only constructed when the `toml` feature is enabled.
     #[cfg(feature = "toml")]
     #[error("invalid definition file: {0}")]
     DefinitionFile(String),
+
+    /// The definition file at `path` couldn't be read; `source` says why.
+    /// Only constructed when the `toml` feature is enabled.
+    #[cfg(feature = "toml")]
+    #[error("cannot read definition file `{}`", path.display())]
+    Io {
+        path: std::path::PathBuf,
+        source: std::io::Error,
+    },
 
     /// The definitions named in `names` (sorted) form a cycle, or depend on one.
     #[error("cyclic definition(s) involving {names:?}")]

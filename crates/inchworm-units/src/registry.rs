@@ -157,8 +157,9 @@ impl UnitRegistry {
     ///
     /// # Errors
     ///
-    /// Returns [`UnitError::DefinitionFile`] if the source is not valid TOML, does not match the
-    /// schema, or has an unsupported schema version.
+    /// Returns [`UnitError::Io`] if the file cannot be read.
+    /// Returns [`UnitError::DefinitionFile`] if the file is not UTF-8, is not valid TOML, does
+    /// not match the schema, or has an unsupported schema version.
     /// Returns [`UnitError::CyclicDefinition`] if definitions refer to each other in a cycle.
     /// Returns [`UnitError::Dimension`] wrapping
     /// [`UnknownDimension`](inchworm_dimensions::DimensionError::UnknownDimension) if a base
@@ -172,7 +173,11 @@ impl UnitRegistry {
         path: &std::path::Path,
         dims: impl Into<Arc<DimRegistry>>,
     ) -> Result<Self, UnitError> {
-        let src = std::fs::read_to_string(path)
+        let bytes = std::fs::read(path).map_err(|source| UnitError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let src = String::from_utf8(bytes)
             .map_err(|e| UnitError::DefinitionFile(format!("{}: {e}", path.display())))?;
         load_registry(&src, dims)
     }

@@ -22,7 +22,10 @@ use exceptions::DimensionError as PyDimensionError;
 
 /// The Python exception for `err`.
 pub(crate) fn to_py(err: DimensionError) -> PyErr {
-    PyDimensionError::new_err(err.to_string())
+    match err {
+        DimensionError::Io { path, source } => crate::io_error_to_py(path, source),
+        err => PyDimensionError::new_err(err.to_string()),
+    }
 }
 
 /// A physical dimension: `length`, `length/time`, `energy`.
