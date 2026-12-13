@@ -44,6 +44,20 @@ impl Converter {
     pub fn is_linear(self) -> bool {
         self.offset == 0.0
     }
+
+    /// The factor of [`apply`](Self::apply): `1000` from `km` to `m`, `1.8` from `degC` to
+    /// `degF`.
+    ///
+    /// For applying the conversion to values `apply` cannot take, as `x * factor + offset`.
+    pub fn factor(self) -> f64 {
+        self.factor
+    }
+
+    /// The offset of [`apply`](Self::apply), in target units: `0` unless a point unit is
+    /// involved (e.g., `32` from `degC` to `degF`).
+    pub fn offset(self) -> f64 {
+        self.offset
+    }
 }
 
 /// One side of a conversion: a delta unit and the origin of its readings.
@@ -205,6 +219,21 @@ mod tests {
                 offset: -0.0,
             };
             assert!(converter.is_linear())
+        }
+    }
+
+    mod factor_and_offset {
+        use super::*;
+
+        #[test]
+        fn are_those_of_apply() {
+            let converter = Converter {
+                factor: 1.8,
+                offset: 32.0,
+            };
+            assert_eq!(converter.factor(), 1.8);
+            assert_eq!(converter.offset(), 32.0);
+            assert_eq!(converter.apply(100.0), 100.0 * 1.8 + 32.0);
         }
     }
 
