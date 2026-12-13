@@ -1,4 +1,4 @@
-//! [`UnitTable`]: a registry's named units, by name, symbol, and alias.
+//! [`Entry`] and [`UnitTable`]: a registry's named units, by name, symbol, and alias.
 
 use std::collections::HashMap;
 

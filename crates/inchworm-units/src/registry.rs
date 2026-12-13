@@ -835,6 +835,12 @@ impl UnitRegistry {
 
 // ---- prefix cache ----
 impl UnitRegistry {
+    /// The atom for `prefix` on `stem` (`km`: `k` on `m`), built and interned on first use.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnitError::ScaleOutOfRange`] if the prefix's factor times the stem's scale
+    /// leaves the range of a scale.
     fn prefixed_atom(&self, prefix: &Prefix, stem: &UnitAtom) -> Result<UnitAtom, UnitError> {
         self.prefixed
             .get_or_try_insert_with(stem.id, &prefix.name, || {
@@ -921,13 +927,14 @@ impl UnitRegistry {
     }
 }
 
+// ---- removal dependencies ----
 impl Entry {
     /// Returns whether this entry's unit relies on `atom`, other than being it: a unit that
     /// expands to it, or a point unit measured on it.
     fn depends_on(&self, atom: &UnitAtom) -> bool {
         match self {
-            Entry::Delta(own) => own != atom && refers_to(&DeltaUnit::from_atom(own), atom),
-            Entry::Point(point) => refers_to(&point.delta, atom),
+            Self::Delta(own) => own != atom && refers_to(&DeltaUnit::from_atom(own), atom),
+            Self::Point(point) => refers_to(&point.delta, atom),
         }
     }
 
@@ -936,7 +943,7 @@ impl Entry {
     /// factors.
     fn is_compound_base_over(&self, axis: &Dimension, atom: &UnitAtom) -> bool {
         match self {
-            Entry::Delta(own) => {
+            Self::Delta(own) => {
                 own != atom
                     && matches!(own.kind, AtomKind::Base)
                     && own
@@ -945,7 +952,7 @@ impl Entry {
                         .iter()
                         .any(|(factor, _)| factor == axis)
             }
-            Entry::Point(_) => false,
+            Self::Point(_) => false,
         }
     }
 }
