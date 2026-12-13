@@ -804,14 +804,23 @@ impl UnitRegistry {
         Ok(())
     }
 
+    /// The system added under `name`, or `None`.
     pub fn system(&self, name: &str) -> Option<&System> {
         self.systems.get(name)
     }
 
+    /// The default system, or `None` if none was set with
+    /// [`set_default_system`](Self::set_default_system).
     pub fn default_system(&self) -> Option<&System> {
         self.systems.default_system()
     }
 
+    /// Makes the system named `name` the default.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnitError::UnknownSystem`] if no system is named `name`; the default is then
+    /// unchanged.
     pub fn set_default_system(&mut self, name: &str) -> Result<(), UnitError> {
         if !self.systems.set_default(name) {
             Err(UnitError::UnknownSystem {
