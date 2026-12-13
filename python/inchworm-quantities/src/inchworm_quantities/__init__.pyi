@@ -9,7 +9,15 @@ from inchworm_dimensions import (
     DimensionError,
     DimensionRegistry,
 )
-from inchworm_units import Converter, System, Unit, UnitError, UnitRegistry
+from inchworm_units import (
+    Converter,
+    System,
+    Unit,
+    UnitError,
+    UnitRegistry,
+    get_default_registry,
+    set_default_registry,
+)
 
 __all__ = [
     "CompatPolicy",
@@ -25,7 +33,9 @@ __all__ = [
     "UnitError",
     "UnitRegistry",
     "allow",
+    "get_default_registry",
     "global_policy",
+    "set_default_registry",
     "set_global_policy",
 ]
 
@@ -33,14 +43,14 @@ __version__: str
 
 @final
 class Quantity:
-    def __new__(cls, magnitude: float, unit: Unit) -> Quantity: ...
+    def __new__(cls, magnitude: float, unit: Unit | str) -> Quantity: ...
     @staticmethod
-    def parse(registry: UnitRegistry, text: str) -> Quantity: ...
+    def parse(text: str, *, registry: UnitRegistry | None = None) -> Quantity: ...
     @property
     def magnitude(self) -> float: ...
     @property
     def unit(self) -> Unit: ...
-    def to(self, unit: Unit, *, policy: CompatPolicy | None = None) -> Quantity: ...
+    def to(self, unit: Unit | str, *, policy: CompatPolicy | None = None) -> Quantity: ...
     def add(self, rhs: Quantity, *, policy: CompatPolicy | None = None) -> Quantity: ...
     def sub(self, rhs: Quantity, *, policy: CompatPolicy | None = None) -> Quantity: ...
     def __add__(self, rhs: Quantity, /) -> Quantity: ...

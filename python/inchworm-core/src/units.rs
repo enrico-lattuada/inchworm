@@ -1,6 +1,9 @@
 //! Bindings for `inchworm-units`: `Unit`, `UnitRegistry`, `Converter`, and `UnitError`.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use inchworm_dimensions::{CompatPolicy, Exp};
 use inchworm_units::{
@@ -421,8 +424,71 @@ impl PySystem {
     }
 }
 
+/// The registry that unit names resolve in when no registry is given; `None` until first used or
+/// set.
+static DEFAULT_REGISTRY: Mutex<Option<Py<PyUnitRegistry>>> = Mutex::new(None);
+
+/// The default registry: the one set with `set_default_registry`, or else a standard registry,
+/// built on first use. Unit names given without a registry (`Quantity(2, "m")`) resolve in it.
+#[pyfunction]
+pub(crate) fn get_default_registry(py: Python<'_>) -> PyResult<Py<PyUnitRegistry>> {
+    if let Some(registry) = DEFAULT_REGISTRY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        return Ok(registry.clone_ref(py));
+    }
+    // Built with the lock released: creating a Python object can run arbitrary Python code,
+    // which could call back in here.
+    let standard = Py::new(py, PyUnitRegistry::standard())?;
+    let mut default = DEFAULT_REGISTRY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    Ok(default.get_or_insert(standard).clone_ref(py))
+}
+
+/// Makes `registry` the default registry, in which unit names given without a registry resolve.
+/// An application setting: libraries should pass their registry explicitly.
+#[pyfunction]
+fn set_default_registry(registry: Py<PyUnitRegistry>) {
+    *DEFAULT_REGISTRY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(registry);
+}
+
+/// A unit, or the name of one in the default registry (`"m"`, `"km/h"`).
+#[derive(FromPyObject)]
+pub(crate) enum UnitLike<'py> {
+    Unit(PyRef<'py, PyUnit>),
+    Name(String),
+}
+
+impl UnitLike<'_> {
+    /// The unit, parsing a name in the default registry.
+    pub(crate) fn resolve(self, py: Python<'_>) -> PyResult<Unit> {
+        match self {
+            Self::Unit(unit) => Ok(unit.0.clone()),
+            Self::Name(name) => get_default_registry(py)?
+                .borrow(py)
+                .0
+                .parse(&name)
+                .map_err(to_py),
+        }
+    }
+}
+
 /// Fills the `inchworm_core.units` submodule.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    for function in [
+        wrap_pyfunction!(get_default_registry, m)?,
+        wrap_pyfunction!(set_default_registry, m)?,
+    ] {
+        // PyO3 names the defining module, our `units` submodule; report the public package
+        // instead, as the classes do with `module = "inchworm_units"`.
+        function.setattr("__module__", "inchworm_units")?;
+        m.add_function(function)?;
+    }
     m.add_class::<PyUnit>()?;
     m.add_class::<PyConverter>()?;
     m.add_class::<PySystem>()?;

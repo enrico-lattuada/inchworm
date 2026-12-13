@@ -4,7 +4,15 @@ from typing import Self, TypeAlias, final
 
 from inchworm_dimensions import CompatPolicy, Dimension, DimensionRegistry
 
-__all__ = ["Converter", "System", "Unit", "UnitError", "UnitRegistry"]
+__all__ = [
+    "Converter",
+    "System",
+    "Unit",
+    "UnitError",
+    "UnitRegistry",
+    "get_default_registry",
+    "set_default_registry",
+]
 
 __version__: str
 
@@ -96,3 +104,6 @@ class UnitRegistry:
     def remove(self, ident: str) -> Unit | None: ...
 
 class UnitError(ValueError): ...
+
+def get_default_registry() -> UnitRegistry: ...
+def set_default_registry(registry: UnitRegistry) -> None: ...

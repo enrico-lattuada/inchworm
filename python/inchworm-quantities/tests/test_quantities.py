@@ -1,10 +1,19 @@
 """The public `inchworm_quantities` package."""
 
 import copy
+from collections.abc import Iterator
 
 import pytest
 
-from inchworm_quantities import Quantity, QuantityError, System, UnitError, UnitRegistry
+from inchworm_quantities import (
+    Quantity,
+    QuantityError,
+    System,
+    UnitError,
+    UnitRegistry,
+    get_default_registry,
+    set_default_registry,
+)
 
 
 @pytest.fixture(scope="module")
@@ -79,7 +88,7 @@ def test_has_no_ordering_and_no_hash(ureg: UnitRegistry):
 
 
 def test_text_forms(ureg: UnitRegistry):
-    quantity = Quantity.parse(ureg, "9.81 m/s^2")
+    quantity = Quantity.parse("9.81 m/s^2", registry=ureg)
     assert quantity == q(ureg, 9.81, "m/s^2")
     assert str(quantity) == "9.81 m/s^2"
     assert repr(quantity) == "Quantity('9.81 m/s^2')"
@@ -87,7 +96,7 @@ def test_text_forms(ureg: UnitRegistry):
     assert f"{quantity:#}" == "9.81 m/s\u00b2"
     assert f"{Quantity(3, ureg.parse('1')):.1f}" == "3.0"
     with pytest.raises(QuantityError, match="magnitude"):
-        Quantity.parse(ureg, "abc m")
+        Quantity.parse("abc m", registry=ureg)
 
 
 def test_expresses_quantities_in_a_system(ureg: UnitRegistry):
@@ -139,3 +148,33 @@ def test_copies_as_itself(ureg: UnitRegistry):
     assert copy.copy(distance) is distance
     assert copy.deepcopy(distance) is distance
     assert copy.deepcopy({"distance": distance})["distance"] is distance
+
+
+@pytest.fixture
+def restore_default_registry() -> Iterator[None]:
+    """Restores the default registry after a test that sets it: it is process-wide."""
+    previous = get_default_registry()
+    yield
+    set_default_registry(previous)
+
+
+def test_unit_names_resolve_in_the_default_registry():
+    default = get_default_registry()
+    assert get_default_registry() is default
+    assert default.get("m") is not None  # a standard registry until set
+    assert Quantity(2, "km") == Quantity(2, default.parse("km"))
+    assert Quantity(2, "km").to("m") == Quantity(2000, "m")
+    assert Quantity.parse("9.81 m/s^2") == Quantity(9.81, "m/s^2")
+    with pytest.raises(UnitError, match="unknown unit"):
+        Quantity(2, "furlongs_per_fortnight")
+
+
+@pytest.mark.usefixtures("restore_default_registry")
+def test_the_default_registry_can_be_replaced(ureg: UnitRegistry):
+    custom = UnitRegistry.standard()
+    set_default_registry(custom)
+    assert get_default_registry() is custom
+    assert Quantity(2, "m").unit == custom.parse("m")
+    # A name resolves in the default registry, not in the other operand's.
+    with pytest.raises(UnitError, match="cannot mix units"):
+        q(ureg, 2, "km").to("m")

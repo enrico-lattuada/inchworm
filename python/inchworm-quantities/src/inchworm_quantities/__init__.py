@@ -19,7 +19,15 @@ from inchworm_dimensions import (
     DimensionError,
     DimensionRegistry,
 )
-from inchworm_units import Converter, System, Unit, UnitError, UnitRegistry
+from inchworm_units import (
+    Converter,
+    System,
+    Unit,
+    UnitError,
+    UnitRegistry,
+    get_default_registry,
+    set_default_registry,
+)
 
 __version__ = version("inchworm-quantities")
 
@@ -42,7 +50,9 @@ __all__ = [
     "UnitError",
     "UnitRegistry",
     "allow",
+    "get_default_registry",
     "global_policy",
+    "set_default_registry",
     "set_global_policy",
 ]
 

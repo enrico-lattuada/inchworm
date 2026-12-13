@@ -9,7 +9,7 @@ use pyo3::{prelude::*, sync::PyOnceLock, types::IntoPyDict};
 
 use crate::{
     dimensions::PyCompatPolicy,
-    units::{PySystem, PyUnit, PyUnitRegistry},
+    units::{PySystem, PyUnit, PyUnitRegistry, UnitLike, get_default_registry},
 };
 
 mod exceptions {
@@ -64,14 +64,22 @@ enum Operand<'py> {
 #[pymethods]
 impl PyQuantity {
     #[new]
-    fn new(magnitude: f64, unit: &PyUnit) -> Self {
-        Self(Quantity::new(magnitude, unit.0.clone()))
+    fn new(py: Python<'_>, magnitude: f64, unit: UnitLike<'_>) -> PyResult<Self> {
+        Ok(Self(Quantity::new(magnitude, unit.resolve(py)?)))
     }
 
-    /// The quantity a text describes: a magnitude, a space, then a unit (`"9.81 m/s^2"`).
+    /// The quantity a text describes: a magnitude, a space, then a unit (`"9.81 m/s^2"`), in
+    /// `registry`, or else in the default registry.
     #[staticmethod]
-    fn parse(registry: &PyUnitRegistry, text: &str) -> PyResult<Self> {
-        Quantity::parse(&registry.0, text).map(Self).map_err(to_py)
+    #[pyo3(signature = (text, *, registry = None))]
+    fn parse(py: Python<'_>, text: &str, registry: Option<Py<PyUnitRegistry>>) -> PyResult<Self> {
+        let registry = match registry {
+            Some(registry) => registry,
+            None => get_default_registry(py)?,
+        };
+        Quantity::parse(&registry.borrow(py).0, text)
+            .map(Self)
+            .map_err(to_py)
     }
 
     /// The magnitude, in `unit`.
@@ -86,12 +94,19 @@ impl PyQuantity {
         PyUnit(self.0.unit().clone())
     }
 
-    /// This quantity in `unit`: `5 km` to `m` is `5000 m`. Partially compatible units convert if
-    /// `policy` permits them; without one, if the global policy or an active `allow` scope does.
+    /// This quantity in `unit`, a unit or the name of one in the default registry: `5 km` to `m`
+    /// is `5000 m`. Partially compatible units convert if `policy` permits them; without one, if
+    /// the global policy or an active `allow` scope does.
     #[pyo3(signature = (unit, *, policy = None))]
-    fn to(&self, py: Python<'_>, unit: &PyUnit, policy: Option<&PyCompatPolicy>) -> PyResult<Self> {
+    fn to(
+        &self,
+        py: Python<'_>,
+        unit: UnitLike<'_>,
+        policy: Option<&PyCompatPolicy>,
+    ) -> PyResult<Self> {
+        let unit = unit.resolve(py)?;
         let policy = policy_or_effective(py, policy)?;
-        self.0.to_with(&unit.0, &policy).map(Self).map_err(to_py)
+        self.0.to_with(&unit, &policy).map(Self).map_err(to_py)
     }
 
     /// `self + rhs`, with `policy`, if given, replacing the global policy and the active scopes.
