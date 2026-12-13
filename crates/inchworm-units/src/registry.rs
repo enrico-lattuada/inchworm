@@ -5,11 +5,9 @@ mod bases;
 mod prefix_table;
 mod prefixed_cache;
 mod systems;
+mod unit_table;
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashSet, sync::Arc};
 
 use inchworm_dimensions::{DimRegistry, Dimension, DimensionError, Exp};
 
@@ -28,94 +26,12 @@ use bases::{AxisError, Bases};
 use prefix_table::PrefixTable;
 use prefixed_cache::PrefixedCache;
 use systems::{Systems, check_units};
+use unit_table::{Entry, UnitTable};
 
 #[cfg(feature = "toml")]
 use crate::loader::load_registry;
 
 pub(crate) const DEFAULT_REGISTRY_VERSION: &str = "0";
-
-/// What a registered name refers to.
-enum Entry {
-    Delta(UnitAtom),
-    Point(PointAtom),
-}
-
-/// Whether `unit` has `atom` as a factor.
-fn has_factor(unit: &DeltaUnit, atom: &UnitAtom) -> bool {
-    unit.factors().entries().iter().any(|(a, _)| a == atom)
-}
-
-/// Whether `unit` has `atom` as a factor, or a factor that expands to it.
-fn refers_to(unit: &DeltaUnit, atom: &UnitAtom) -> bool {
-    unit.factors().entries().iter().any(|(factor, _)| {
-        factor == atom
-            || match &factor.kind {
-                AtomKind::Derived(e) => has_factor(e.base(), atom),
-                AtomKind::Base => false,
-            }
-    })
-}
-
-impl Entry {
-    /// The registered name of this entry's unit.
-    fn name(&self) -> &str {
-        match self {
-            Entry::Delta(atom) => &atom.name,
-            Entry::Point(atom) => &atom.name,
-        }
-    }
-
-    /// The registered symbol of this entry's unit.
-    fn symbol(&self) -> &str {
-        match self {
-            Self::Delta(atom) => &atom.symbol,
-            Self::Point(atom) => &atom.symbol,
-        }
-    }
-
-    /// The aliases of this entry's unit.
-    fn aliases(&self) -> &[Box<str>] {
-        match self {
-            Self::Delta(atom) => &atom.aliases,
-            Self::Point(atom) => &atom.aliases,
-        }
-    }
-
-    /// The unit value this entry refers to.
-    fn to_unit(&self) -> Unit {
-        match self {
-            Entry::Delta(atom) => Unit::Delta(DeltaUnit::from_atom(atom)),
-            Entry::Point(atom) => Unit::Point(PointUnit::from_atom(atom)),
-        }
-    }
-}
-
-impl Entry {
-    fn depends_on(&self, atom: &UnitAtom) -> bool {
-        match self {
-            Entry::Delta(own) => own != atom && refers_to(&DeltaUnit::from_atom(own), atom),
-            Entry::Point(point) => refers_to(&point.delta, atom),
-        }
-    }
-
-    /// Whether this entry is a base unit, other than `atom`, whose dimension has `axis` as a
-    /// factor: a base unit of a compound dimension relies on the base unit of each of its other
-    /// factors.
-    fn is_compound_base_over(&self, axis: &Dimension, atom: &UnitAtom) -> bool {
-        match self {
-            Entry::Delta(own) => {
-                own != atom
-                    && matches!(own.kind, AtomKind::Base)
-                    && own
-                        .dimension
-                        .irreducible_factors()
-                        .iter()
-                        .any(|(factor, _)| factor == axis)
-            }
-            Entry::Point(_) => false,
-        }
-    }
-}
 
 /// A mutable namespace and factory for named units.
 ///
@@ -186,9 +102,7 @@ pub struct UnitRegistry {
     name: Box<str>,
     version: Box<str>,
     dims: Arc<DimRegistry>,
-    entries: HashMap<Box<str>, Entry>,
-    /// Every symbol and alias, mapped to its unit's name (both look-alike folded).
-    by_ident: HashMap<Box<str>, Box<str>>,
+    units: UnitTable,
     bases: Bases,
     prefixes: PrefixTable,
     prefixed: PrefixedCache,
@@ -212,8 +126,7 @@ impl UnitRegistry {
             name: name.into(),
             version: version.into(),
             dims,
-            entries: HashMap::new(),
-            by_ident: HashMap::new(),
+            units: UnitTable::default(),
             bases: Bases::default(),
             prefixes: PrefixTable::default(),
             prefixed: PrefixedCache::default(),
@@ -293,15 +206,6 @@ impl UnitRegistry {
         &self.dims
     }
 
-    fn find_entry(&self, name_or_symbol: &str) -> Option<&Entry> {
-        let key = lookup_key(name_or_symbol);
-        self.entries.get(key.as_ref()).or_else(|| {
-            self.by_ident
-                .get(key.as_ref())
-                .and_then(|canonical| self.entries.get(canonical))
-        })
-    }
-
     /// Returns the unit named `name_or_symbol` (`meter` or `m`), or its prefixed form
     /// (`kilometer` or `km`), or `None`. Look-alike code points are folded
     /// (see [`Identifiers`](Self#identifiers)), so `µm` and `μm` find the same unit.
@@ -358,19 +262,6 @@ impl UnitRegistry {
 
 // ---- insertion (mutation) ----
 impl UnitRegistry {
-    /// Unchecked: stores the atom. Callers must validate the name,
-    /// symbol, aliases, and every other input first.
-    fn insert_entry(&mut self, entry: Entry) {
-        let key = lookup_key(entry.name());
-        self.by_ident
-            .insert(lookup_key(entry.symbol()).into(), key.as_ref().into());
-        for alias in entry.aliases() {
-            self.by_ident
-                .insert(lookup_key(alias).into(), key.as_ref().into());
-        }
-        self.entries.insert(key.as_ref().into(), entry);
-    }
-
     /// Unchecked: builds and stores the atom. Callers must validate the name,
     /// symbol and every other input first (see the `validate_*` helpers).
     fn insert_base(
@@ -394,7 +285,7 @@ impl UnitRegistry {
         };
         let atom = UnitAtom::new(data);
         self.bases.insert(axis, atom.clone());
-        self.insert_entry(Entry::Delta(atom.clone()));
+        self.units.insert(Entry::Delta(atom.clone()));
         atom
     }
 
@@ -419,7 +310,7 @@ impl UnitRegistry {
             aliases: aliases.into(),
         };
         let atom = UnitAtom::new(data);
-        self.insert_entry(Entry::Delta(atom.clone()));
+        self.units.insert(Entry::Delta(atom.clone()));
         atom
     }
 
@@ -444,18 +335,13 @@ impl UnitRegistry {
         };
         let atom = PointAtom::new(data);
         let unit = PointUnit::from_atom(&atom);
-        self.insert_entry(Entry::Point(atom));
+        self.units.insert(Entry::Point(atom));
         unit
     }
 }
 
 // ---- validation ----
 impl UnitRegistry {
-    fn is_unit_taken(&self, candidate: &str) -> bool {
-        let key = lookup_key(candidate);
-        self.entries.contains_key(key.as_ref()) || self.by_ident.contains_key(key.as_ref())
-    }
-
     fn validate_unit(
         &self,
         name: &str,
@@ -473,14 +359,14 @@ impl UnitRegistry {
             registry: self.name().into(),
         };
 
-        if self.is_unit_taken(name) || self.prefixes.is_name(name) {
+        if self.units.is_taken(name) || self.prefixes.is_name(name) {
             return Err(duplicate(name));
         }
-        if self.is_unit_taken(symbol) {
+        if self.units.is_taken(symbol) {
             return Err(duplicate(symbol));
         }
         for alias in aliases {
-            if self.is_unit_taken(alias) || self.prefixes.is_name(alias) {
+            if self.units.is_taken(alias) || self.prefixes.is_name(alias) {
                 return Err(duplicate(alias));
             }
         }
@@ -554,7 +440,7 @@ impl UnitRegistry {
     fn validate_prefix(&self, name: &str, symbol: &str) -> Result<(), UnitError> {
         validate_ident(name)?;
         validate_ident(symbol)?;
-        if self.prefixes.is_taken(name) || self.is_unit_taken(name) {
+        if self.prefixes.is_taken(name) || self.units.is_taken(name) {
             Err(UnitError::DuplicateName {
                 name: name.into(),
                 registry: self.name().into(),
@@ -822,8 +708,8 @@ impl UnitRegistry {
     fn dependents(&self, atom: &UnitAtom) -> Vec<String> {
         let axis = self.bases.axis_of(atom);
         let mut names: Vec<String> = self
-            .entries
-            .values()
+            .units
+            .entries()
             .filter(|entry| {
                 entry.depends_on(atom)
                     || axis.is_some_and(|axis| entry.is_compound_base_over(axis, atom))
@@ -862,7 +748,7 @@ impl UnitRegistry {
     /// derived units that expand to it, point units measured on it, base units of compound
     /// dimensions that rely on it, or systems that use it. `dependents` lists their names, sorted.
     pub fn remove(&mut self, ident: &str) -> Result<Option<Unit>, UnitError> {
-        let Some(entry) = self.find_entry(ident) else {
+        let Some(entry) = self.units.find(ident) else {
             return Ok(None);
         };
         if let Entry::Delta(atom) = entry {
@@ -874,12 +760,7 @@ impl UnitRegistry {
                 });
             }
         }
-        let key: Box<str> = lookup_key(entry.name()).into();
-        let entry = self.entries.remove(&key).expect("found above");
-        self.by_ident.remove(lookup_key(entry.symbol()).as_ref());
-        for alias in entry.aliases() {
-            self.by_ident.remove(lookup_key(alias).as_ref());
-        }
+        let entry = self.units.remove(ident).expect("found above");
         if let Entry::Delta(atom) = &entry {
             if matches!(atom.kind, AtomKind::Base) {
                 self.bases.remove(atom);
@@ -989,7 +870,7 @@ impl UnitRegistry {
     /// Resolves one identifier: an exact name or symbol first, then a prefix
     /// followed by a stem that takes the prefix's family (`km` = `k` + `m`), longest prefix first.
     fn resolve_ident(&self, ident: &str) -> Result<Unit, UnitError> {
-        if let Some(entry) = self.find_entry(ident) {
+        if let Some(entry) = self.units.find(ident) {
             return Ok(entry.to_unit());
         }
         let mut refusal = None;
@@ -998,7 +879,7 @@ impl UnitRegistry {
             let Ok(prefix) = self.find_prefix(prefix) else {
                 continue;
             };
-            match self.find_entry(stem) {
+            match self.units.find(stem) {
                 Some(Entry::Delta(stem)) if stem.prefix_families.contains(&prefix.family) => {
                     let atom = self.prefixed_atom(prefix, stem)?;
                     return Ok(Unit::Delta(DeltaUnit::from_atom(&atom)));
@@ -1025,6 +906,51 @@ impl UnitRegistry {
             registry: self.name().into(),
         }))
     }
+}
+
+impl Entry {
+    /// Returns whether this entry's unit relies on `atom`, other than being it: a unit that
+    /// expands to it, or a point unit measured on it.
+    fn depends_on(&self, atom: &UnitAtom) -> bool {
+        match self {
+            Entry::Delta(own) => own != atom && refers_to(&DeltaUnit::from_atom(own), atom),
+            Entry::Point(point) => refers_to(&point.delta, atom),
+        }
+    }
+
+    /// Whether this entry is a base unit, other than `atom`, whose dimension has `axis` as a
+    /// factor: a base unit of a compound dimension relies on the base unit of each of its other
+    /// factors.
+    fn is_compound_base_over(&self, axis: &Dimension, atom: &UnitAtom) -> bool {
+        match self {
+            Entry::Delta(own) => {
+                own != atom
+                    && matches!(own.kind, AtomKind::Base)
+                    && own
+                        .dimension
+                        .irreducible_factors()
+                        .iter()
+                        .any(|(factor, _)| factor == axis)
+            }
+            Entry::Point(_) => false,
+        }
+    }
+}
+
+/// Whether `unit` has `atom` as a factor.
+fn has_factor(unit: &DeltaUnit, atom: &UnitAtom) -> bool {
+    unit.factors().entries().iter().any(|(a, _)| a == atom)
+}
+
+/// Whether `unit` has `atom` as a factor, or a factor that expands to it.
+fn refers_to(unit: &DeltaUnit, atom: &UnitAtom) -> bool {
+    unit.factors().entries().iter().any(|(factor, _)| {
+        factor == atom
+            || match &factor.kind {
+                AtomKind::Derived(e) => has_factor(e.base(), atom),
+                AtomKind::Base => false,
+            }
+    })
 }
 
 #[cfg(test)]
