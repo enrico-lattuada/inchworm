@@ -236,6 +236,17 @@ mod tests {
     }
 
     #[test]
+    fn ratios_are_bare_dimensionless_numbers() {
+        let ureg = UnitRegistry::standard();
+        for (ratio, expected) in [("%", 1e-2), ("‰", 1e-3), ("ppm", 1e-6)] {
+            assert_close(factor(&ureg, ratio, "1"), expected);
+        }
+        assert_close(factor(&ureg, "%", "ppm"), 1e4);
+        // Bare numbers, not a kind: a ratio and an angle or a strain do not mix without a policy.
+        assert!(partially_compatible(&ureg, "%", "rad"));
+    }
+
+    #[test]
     fn information_units_take_si_and_binary_multiples() {
         let ureg = UnitRegistry::standard();
         for (from, to, expected) in [

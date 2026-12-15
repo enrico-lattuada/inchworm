@@ -79,8 +79,13 @@ sievert = { symbol = "Sv", dimension = "equivalent_dose", prefixes = ["si"] }
 becquerel = { symbol = "Bq", dimension = "activity", prefixes = ["si"] }
 
 [derived]
-# ---- mathematical constants, as dimensionless units (like a percent) ----
+# ---- mathematical constants, as dimensionless units ----
 pi = { symbol = "π", definition = "3.1415926535897932384626433832795028841971693993751" }
+
+# ---- ratios, as dimensionless units ----
+percent = { symbol = "%", definition = "1/100" }
+permille = { symbol = "‰", definition = "1/1000" }
+parts_per_million = { symbol = "ppm", definition = "1/1000000" }
 
 # ---- SI derived units with special names (SI Brochure, Table 4) ----
 hertz = { symbol = "Hz", definition = "1 / s", prefixes = ["si"] }
