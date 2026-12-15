@@ -14,6 +14,7 @@ mod magnitude;
 mod ops;
 mod parse;
 mod quantity;
+mod signature;
 #[cfg(test)]
 mod test_utils;
 

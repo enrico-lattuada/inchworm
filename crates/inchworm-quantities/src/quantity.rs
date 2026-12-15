@@ -1,7 +1,12 @@
 use inchworm_dimensions::CompatPolicy;
-use inchworm_units::{DeltaUnit, System, Unit};
+use inchworm_units::{Converter, DeltaUnit, System, Unit};
 
-use crate::{compat::effective_policy, error::QuantityError, magnitude::Magnitude};
+use crate::{
+    compat::effective_policy,
+    error::QuantityError,
+    magnitude::Magnitude,
+    signature::{BinaryPlan, difference_plan, sum_plan},
+};
 
 /// A magnitude in a unit: `5 km`, `20 °C`.
 ///
@@ -116,6 +121,14 @@ impl<M: Magnitude> Quantity<M> {
 }
 
 // ---- arithmetics ----
+/// `magnitude` converted by `converter`, or as it is without one.
+fn convert<M: Magnitude<Output = M> + Clone>(magnitude: &M, converter: Option<Converter>) -> M {
+    match converter {
+        None => magnitude.clone(),
+        Some(converter) => magnitude.convert(converter),
+    }
+}
+
 impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> Quantity<M> {
     /// Adds `rhs`, converted to `self`'s unit: `1 km + 500 m` is `1.5 km`.
     ///
@@ -144,26 +157,11 @@ impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> Quantity<M> {
     /// add.
     /// Returns [`QuantityError::ReadingPlusReading`] if both quantities are readings.
     pub fn try_add_with(&self, rhs: &Self, policy: &CompatPolicy) -> Result<Self, QuantityError> {
-        match (&self.unit, &rhs.unit) {
-            (Unit::Delta(_), Unit::Delta(_)) => Ok(Self::new(
-                self.magnitude.clone() + rhs.magnitude_in(self.unit(), policy)?,
-                self.unit.clone(),
-            )),
-            (Unit::Point(point), Unit::Delta(_)) => Ok(Self::new(
-                self.magnitude.clone()
-                    + rhs.magnitude_in(&Unit::Delta(point.delta().clone()), policy)?,
-                self.unit.clone(),
-            )),
-            (Unit::Delta(_), Unit::Point(point)) => Ok(Self::new(
-                self.magnitude_in(&Unit::Delta(point.delta().clone()), policy)?
-                    + rhs.magnitude.clone(),
-                rhs.unit.clone(),
-            )),
-            (Unit::Point(_), Unit::Point(_)) => Err(QuantityError::ReadingPlusReading {
-                left: self.unit().to_string(),
-                right: rhs.unit().to_string(),
-            }),
-        }
+        let BinaryPlan { left, right, unit } = sum_plan(&self.unit, &rhs.unit, policy)?;
+        Ok(Self::new(
+            convert(&self.magnitude, left) + convert(&rhs.magnitude, right),
+            unit,
+        ))
     }
 }
 
@@ -196,28 +194,11 @@ impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> Quantity<M> {
     /// Returns [`QuantityError::DifferenceMinusReading`] if `self` is a difference and `rhs` a
     /// reading.
     pub fn try_sub_with(&self, rhs: &Self, policy: &CompatPolicy) -> Result<Self, QuantityError> {
-        match (&self.unit, &rhs.unit) {
-            (Unit::Delta(_), Unit::Delta(_)) => Ok(Self::new(
-                self.magnitude.clone() - rhs.magnitude_in(self.unit(), policy)?,
-                self.unit.clone(),
-            )),
-            (Unit::Point(point), Unit::Delta(_)) => Ok(Self::new(
-                self.magnitude.clone()
-                    - rhs.magnitude_in(&Unit::Delta(point.delta().clone()), policy)?,
-                self.unit.clone(),
-            )),
-            (Unit::Delta(left), Unit::Point(right)) => Err(QuantityError::DifferenceMinusReading {
-                left: left.to_string(),
-                right: right.to_string(),
-            }),
-            (Unit::Point(point), Unit::Point(_)) => {
-                let unit_out = Unit::Delta(point.delta().clone());
-                Ok(Self::new(
-                    self.magnitude.clone() - rhs.magnitude_in(self.unit(), policy)?,
-                    unit_out,
-                ))
-            }
-        }
+        let BinaryPlan { left, right, unit } = difference_plan(&self.unit, &rhs.unit, policy)?;
+        Ok(Self::new(
+            convert(&self.magnitude, left) - convert(&rhs.magnitude, right),
+            unit,
+        ))
     }
 }
 
