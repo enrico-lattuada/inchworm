@@ -18,6 +18,19 @@ pub enum QuantityError {
     #[error("cannot scale a reading (`{unit}`); convert it to a difference first")]
     ScaledReading { unit: String },
 
+    /// A reading, in the point unit `unit`, was given where a function takes no reading.
+    #[error("cannot take a reading (`{unit}`) here; convert it to a difference first")]
+    ReadingArgument { unit: String },
+
+    /// A reading and a difference were given where a function takes two of the same kind.
+    #[error("cannot combine a reading and a difference (`{left}` and `{right}`) here")]
+    ReadingAndDifference { left: String, right: String },
+
+    /// A [`Signature`](crate::Signature) was applied to `found` units, not the `expected` one per
+    /// argument.
+    #[error("expected {expected} arguments, found {found}")]
+    ArgumentCount { expected: usize, found: usize },
+
     /// The text before the first whitespace, `text`, is not a magnitude of the requested type.
     #[error("cannot read a magnitude from `{text}`")]
     InvalidMagnitude { text: String },

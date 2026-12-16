@@ -22,6 +22,9 @@ pub use compat::{CompatScope, global_policy, set_global_policy};
 pub use error::QuantityError;
 pub use magnitude::Magnitude;
 pub use quantity::Quantity;
+pub use signature::{
+    Argument, Plan, Readings, Requirement, ResultUnit, Signature, SignatureBuilder,
+};
 
 pub use inchworm_dimensions as dimensions;
 pub use inchworm_units as units;
