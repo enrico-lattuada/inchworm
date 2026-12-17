@@ -1,6 +1,7 @@
 //! Bindings for `inchworm-quantities`: `Quantity`, `QuantityError`, the global compatibility
 //! policy, and the scope variable behind `allow`.
 
+mod convert;
 mod lazy;
 
 use std::cmp::Ordering;

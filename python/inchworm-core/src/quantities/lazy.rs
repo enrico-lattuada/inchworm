@@ -1,5 +1,7 @@
 //! [`Lazy`]: a magnitude whose arithmetic the Rust quantity rules record and Python does.
 
+use super::convert::convert;
+
 use inchworm_quantities::Magnitude;
 use inchworm_units::Converter;
 use pyo3::prelude::*;
@@ -116,21 +118,7 @@ impl Lazy {
             Self::Mul(a, b) => eval(a)?.mul(eval(b)?),
             Self::Div(a, b) => eval(a)?.div(eval(b)?),
             Self::Neg(a) => eval(a)?.neg(),
-            // An identity conversion leaves the value as it is: multiplying by `1.0` would turn
-            // a `Fraction` into a float and copy an array.
-            Self::Convert(value, converter)
-                if converter.factor() == 1.0 && converter.is_linear() =>
-            {
-                eval(value)
-            }
-            Self::Convert(value, converter) => {
-                let scaled = eval(value)?.mul(converter.factor())?;
-                if converter.is_linear() {
-                    Ok(scaled)
-                } else {
-                    scaled.add(converter.offset())
-                }
-            }
+            Self::Convert(value, converter) => convert(eval(value)?, *converter),
         }
     }
 }
