@@ -1,5 +1,7 @@
-//! NumPy's protocols on quantities: ufuncs (`__array_ufunc__`).
+//! NumPy's protocols on quantities: ufuncs (`__array_ufunc__`) and other functions
+//! (`__array_function__`).
 
+pub(super) mod function;
 pub(super) mod ufunc;
 
 use inchworm_units::Unit;

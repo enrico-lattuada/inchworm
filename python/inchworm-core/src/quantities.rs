@@ -572,6 +572,19 @@ impl PyQuantity {
     ) -> PyResult<Py<PyAny>> {
         numpy::ufunc::array_ufunc(ufunc, method, inputs, kwargs)
     }
+
+    /// NumPy's other functions on quantities (`np.mean(q)`, `np.concatenate([a, b])`): those
+    /// with a known treatment of units convert their quantities and give their result its unit;
+    /// any other raises `TypeError`.
+    fn __array_function__<'py>(
+        &self,
+        func: &Bound<'py, PyAny>,
+        types: &Bound<'py, PyAny>,
+        args: &Bound<'py, PyTuple>,
+        kwargs: &Bound<'py, PyDict>,
+    ) -> PyResult<Py<PyAny>> {
+        numpy::function::array_function(func, types, args, kwargs)
+    }
 }
 
 /// `q` with its unit combined with `unit` by `combine` (`Unit::try_mul` or `Unit::try_div`), and
@@ -627,6 +640,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     }
     m.add_class::<PyQuantity>()?;
     m.add("_numpy_ufuncs", numpy::ufunc::support())?;
+    m.add("_numpy_functions", numpy::function::supported())?;
     m.add("QuantityError", m.py().get_type::<PyQuantityError>())?;
     Ok(())
 }
