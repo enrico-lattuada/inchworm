@@ -14,7 +14,9 @@ use pyo3::{
     prelude::*,
     pyclass::CompareOp,
     sync::PyOnceLock,
-    types::{IntoPyDict, PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple},
+    types::{
+        IntoPyDict, PyBool, PyBytes, PyDict, PyFloat, PyInt, PyIterator, PyList, PyString, PyTuple,
+    },
 };
 
 use crate::{
@@ -60,6 +62,15 @@ fn scope_var(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     Ok(var.bind(py))
 }
 
+/// The number of array axes of `magnitude` (NumPy's `ndim`): 0 for a number, such as a float or a
+/// `Fraction`, which has no `ndim`.
+fn axes(magnitude: &Bound<'_, PyAny>) -> PyResult<usize> {
+    match magnitude.getattr_opt("ndim")? {
+        Some(ndim) => ndim.extract(),
+        None => Ok(0),
+    }
+}
+
 /// A quantity by its magnitude: a float, computed in Rust, or any other Python value (an array,
 /// a `Fraction`), computed with its own operators.
 enum Inner {
@@ -70,6 +81,31 @@ enum Inner {
 /// A magnitude in a unit.
 #[pyclass(name = "Quantity", module = "inchworm_quantities", frozen)]
 pub struct PyQuantity(Inner);
+
+/// The elements of a quantity along its first axis, each a quantity in its unit: what
+/// `iter(q)` gives.
+#[pyclass(name = "QuantityIterator", module = "inchworm_quantities", frozen)]
+struct QuantityIterator {
+    elements: Py<PyIterator>,
+    unit: Unit,
+}
+
+#[pymethods]
+impl QuantityIterator {
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __next__(&self, py: Python<'_>) -> PyResult<Option<PyQuantity>> {
+        let Some(element) = self.elements.bind(py).clone().next() else {
+            return Ok(None);
+        };
+        Ok(Some(PyQuantity::with(
+            Value::new(&element?)?,
+            self.unit.clone(),
+        )))
+    }
+}
 
 /// A magnitude as Python gives it: a float for `int` and `float` instances, the value itself
 /// otherwise.
@@ -196,16 +232,24 @@ impl PyQuantity {
         ))
     }
 
+    /// The magnitude, if it has an axis to take elements from; else a `TypeError` saying the
+    /// quantity `what` (`"has no len()"`).
+    fn elements<'py>(&self, py: Python<'py>, what: &str) -> PyResult<Bound<'py, PyAny>> {
+        let magnitude = self.magnitude_py(py);
+        if axes(&magnitude)? == 0 {
+            return Err(PyTypeError::new_err(format!(
+                "a quantity with a scalar magnitude {what}"
+            )));
+        }
+        Ok(magnitude)
+    }
+
     /// The physical order of `self` and `other`, of which at least one has a magnitude other
     /// than float: compared in base units by Python's `<` and `==`. A `TypeError` for arrays.
     fn object_cmp(&self, py: Python<'_>, other: &Self) -> PyResult<Option<Ordering>> {
         let (left, right) = (self.magnitude_py(py), other.magnitude_py(py));
         for magnitude in [&left, &right] {
-            let dimensions = match magnitude.getattr_opt("ndim")? {
-                Some(ndim) => ndim.extract::<usize>()?,
-                None => 0,
-            };
-            if dimensions > 0 {
+            if axes(magnitude)? > 0 {
                 return Err(PyTypeError::new_err(
                     "arrays have no single physical order; compare them elementwise with \
                     np.less, np.equal, or np.greater",
@@ -304,6 +348,62 @@ impl PyQuantity {
     #[getter]
     fn unit(&self) -> PyUnit {
         PyUnit(self.unit_ref().clone())
+    }
+
+    /// The shape of the magnitude: `()` for a number.
+    #[getter]
+    fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        match self.magnitude_py(py).getattr_opt("shape")? {
+            Some(shape) => Ok(shape),
+            None => Ok(PyTuple::empty(py).into_any()),
+        }
+    }
+
+    /// The number of axes of the magnitude: 0 for a number.
+    #[getter]
+    fn ndim(&self, py: Python<'_>) -> PyResult<usize> {
+        axes(&self.magnitude_py(py))
+    }
+
+    /// The number of elements of the magnitude: 1 for a number.
+    #[getter]
+    fn size(&self, py: Python<'_>) -> PyResult<usize> {
+        match self.magnitude_py(py).getattr_opt("size")? {
+            Some(size) => size.extract(),
+            None => Ok(1),
+        }
+    }
+
+    /// The length of the magnitude's first axis.
+    fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
+        self.elements(py, "has no len()")?.len()
+    }
+
+    /// The elements `key` selects (an index, a slice, a mask), in this quantity's unit.
+    fn __getitem__(&self, py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let selected = self.elements(py, "cannot be indexed")?.get_item(key)?;
+        Ok(Self::with(Value::new(&selected)?, self.unit_ref().clone()))
+    }
+
+    /// The elements along the first axis, each a quantity in this unit, one at a time.
+    fn __iter__(&self, py: Python<'_>) -> PyResult<QuantityIterator> {
+        Ok(QuantityIterator {
+            elements: self.elements(py, "is not iterable")?.try_iter()?.unbind(),
+            unit: self.unit_ref().clone(),
+        })
+    }
+
+    /// The truth of the magnitude, as for a number: `0 m` is false, in every unit. A reading has
+    /// none, since it would depend on the unit: `0 °C` is `32 °F`.
+    fn __bool__(&self, py: Python<'_>) -> PyResult<bool> {
+        if matches!(self.unit_ref(), Unit::Point(_)) {
+            return Err(PyQuantityError::new_err(format!(
+                "a reading (`{}`) has no truth value, since it would depend on the unit; \
+                 compare it instead",
+                self.unit_ref()
+            )));
+        }
+        self.magnitude_py(py).is_truthy()
     }
 
     /// This quantity in `unit`, a unit or the name of one in the default registry: `5 km` to `m`

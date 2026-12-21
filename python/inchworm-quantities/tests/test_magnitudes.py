@@ -119,6 +119,43 @@ def test_rejects_a_quantity_as_a_magnitude():
             Quantity(quantity, "s")
 
 
+def test_shape_follows_the_magnitude():
+    table = Quantity(np.ones((2, 3)), "m")
+    assert (table.shape, table.ndim, table.size) == ((2, 3), 2, 6)
+    for scalar in [floats(1, "m"), Quantity(Fraction(1, 2), "m")]:
+        assert (scalar.shape, scalar.ndim, scalar.size) == ((), 0, 1)
+
+
+def test_indexing_and_iteration_keep_the_unit():
+    lengths = Quantity(np.array([1.0, 2.0, 4.0]), "m")
+    assert len(lengths) == 3
+    assert lengths[0] == Quantity(1, "m")
+    assert lengths[1:].unit == lengths.unit
+    np.testing.assert_array_equal(lengths[1:].magnitude, [2.0, 4.0])
+    np.testing.assert_array_equal(lengths[lengths.magnitude > 1].magnitude, [2.0, 4.0])
+    assert list(lengths) == [Quantity(1, "m"), Quantity(2, "m"), Quantity(4, "m")]
+    assert Quantity(np.array([20.0, 22.0]), "degC")[0] == Quantity(20, "degC")
+    rows = list(Quantity(np.ones((2, 3)), "m"))
+    assert [row.shape for row in rows] == [(3,), (3,)]
+
+
+@pytest.mark.parametrize("use", [len, lambda q: q[0], iter], ids=["len", "index", "iter"])
+def test_a_scalar_quantity_has_no_elements(use: Callable[[Quantity], object]):
+    with pytest.raises(TypeError, match="scalar magnitude"):
+        use(floats(1, "m"))
+
+
+def test_truth_is_the_magnitude_s_for_differences():
+    assert not Quantity(0, "m")
+    assert not Quantity(0, "km")
+    assert Quantity(2, "m")
+    assert not Quantity(np.array([0.0]), "m")
+    with pytest.raises(ValueError, match="ambiguous"):
+        bool(Quantity(np.array([1.0, 2.0]), "m"))
+    with pytest.raises(QuantityError, match="truth value"):
+        bool(Quantity(0, "degC"))
+
+
 def test_python_errors_propagate():
     with pytest.raises(ValueError, match="broadcast"):
         Quantity(np.arange(2.0), "m") + Quantity(np.arange(3.0), "m")
