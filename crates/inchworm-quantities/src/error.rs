@@ -26,6 +26,10 @@ pub enum QuantityError {
     #[error("cannot combine a reading and a difference (`{left}` and `{right}`) here")]
     ReadingAndDifference { left: String, right: String },
 
+    /// A unit with a dimension, `unit`, was given where a function takes a dimensionless one.
+    #[error("cannot take `{unit}` here: it is not dimensionless")]
+    NotDimensionless { unit: String },
+
     /// A [`Signature`](crate::Signature) was applied to `found` units, not the `expected` one per
     /// argument.
     #[error("expected {expected} arguments, found {found}")]

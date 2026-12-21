@@ -3,10 +3,9 @@
 pub(super) mod ufunc;
 
 use inchworm_units::Unit;
-use pyo3::{exceptions::PyValueError, prelude::*};
+use pyo3::prelude::*;
 
 use super::{PyQuantity, Value};
-use crate::units::get_default_registry;
 
 /// Whether `input` is a plain number (any `numbers.Number`, such as a `Fraction`) or a NumPy
 /// value, which counts as dimensionless; another type may have units of its own, so it is left to
@@ -29,13 +28,4 @@ fn wrap(result: Bound<'_, PyAny>, unit: Option<&Unit>) -> PyResult<Py<PyAny>> {
         .into_any()),
         None => Ok(result.unbind()),
     }
-}
-
-/// The radian of the default registry: the unit angles are converted to.
-fn radian(py: Python<'_>) -> PyResult<Unit> {
-    get_default_registry(py)?
-        .borrow(py)
-        .0
-        .get("rad")
-        .ok_or_else(|| PyValueError::new_err("the default registry has no unit `rad`"))
 }

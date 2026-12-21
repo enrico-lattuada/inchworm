@@ -9,7 +9,7 @@ use pyo3::{
     types::{PyDict, PyFloat, PyInt, PyTuple},
 };
 
-use super::{is_plain, radian, wrap};
+use super::{is_plain, wrap};
 
 use crate::quantities::{PyQuantity, convert::convert, policy_or_effective, to_py};
 
@@ -50,11 +50,12 @@ enum UnitRule {
     LdExp,
     /// A step on `x`, with the number `h0` at zero: a number.
     Heaviside,
-    /// A plane angle, converted to rad: a number.
+    /// A dimensionless argument of any kind, converted to the coherent unit of its kind (`90°` to
+    /// `π/2`): a number.
     Trigonometric,
-    /// A bare dimensionless argument: an angle in rad.
+    /// A bare dimensionless argument: a number (radians).
     InverseTrigonometric,
-    /// Two of a kind: an angle in rad.
+    /// Two of a kind: a number (radians).
     Arctan2,
     /// Bare dimensionless arguments, normalised to scale 1, and numbers: `exp`, `floor`.
     Dimensionless { arguments: usize, results: usize },
@@ -247,13 +248,8 @@ fn dimensionless(arguments: usize, results: usize, one: &Unit) -> Signature {
     })
 }
 
-/// The signature of a ufunc following `rule` on `inputs`, with angles in `rad`; `None` if no unit
-/// makes sense of it.
-fn signature(
-    rule: UnitRule,
-    inputs: &[Bound<'_, PyAny>],
-    rad: &Unit,
-) -> PyResult<Option<Signature>> {
+/// The signature of a ufunc following `rule` on `inputs`; `None` if no unit makes sense of it.
+fn signature(rule: UnitRule, inputs: &[Bound<'_, PyAny>]) -> PyResult<Option<Signature>> {
     let one = Unit::Delta(DeltaUnit::dimensionless());
     Ok(Some(match rule {
         UnitRule::Rejected => return Ok(None),
@@ -322,17 +318,17 @@ fn signature(
             s.result(ResultUnit::Number);
         }),
         UnitRule::Trigonometric => Signature::new(|s| {
-            s.argument(Requirement::ConvertedTo(rad.clone()), Readings::Rejected);
+            s.argument(Requirement::AnyDimensionless, Readings::Rejected);
             s.result(ResultUnit::Number);
         }),
         UnitRule::InverseTrigonometric => Signature::new(|s| {
             s.argument(Requirement::ConvertedTo(one.clone()), Readings::Rejected);
-            s.result(ResultUnit::Unit(rad.clone()));
+            s.result(ResultUnit::Number);
         }),
         UnitRule::Arctan2 => Signature::new(|s| {
             let y = s.argument(Requirement::Any, Readings::Rejected);
             s.argument(Requirement::SameKindAs(y), Readings::Rejected);
-            s.result(ResultUnit::Unit(rad.clone()));
+            s.result(ResultUnit::Number);
         }),
         UnitRule::Dimensionless { arguments, results } => dimensionless(arguments, results, &one),
     }))
@@ -389,7 +385,7 @@ pub(in crate::quantities) fn array_ufunc<'py>(
             return Ok(py.NotImplemented());
         }
     }
-    let Some(signature) = signature(rule, &magnitudes, &radian(py)?)? else {
+    let Some(signature) = signature(rule, &magnitudes)? else {
         return Ok(py.NotImplemented());
     };
     let planned_units: Vec<Option<&Unit>> = if reduction {

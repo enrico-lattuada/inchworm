@@ -1,7 +1,7 @@
 //! [`Signature`]: what a function asks of its arguments' units and what units its results have,
 //! and the [`Plan`] that applies it to given units.
 
-use std::marker::PhantomData;
+use std::{borrow::Cow, marker::PhantomData};
 
 use inchworm_dimensions::{CompatPolicy, Exp};
 use inchworm_units::{Converter, DeltaUnit, Unit};
@@ -105,9 +105,11 @@ pub enum Requirement<'s> {
     Any,
     /// The kind of that argument, converted to its unit: `maximum`, `hypot`, `less`.
     SameKindAs(Argument<'s>),
-    /// A unit convertible to this one, converted to it: `1` for `exp` (`5 %` becomes `0.05`),
-    /// `rad` for `sin`.
+    /// A unit convertible to this one, converted to it: `1` for `exp` (`5 %` becomes `0.05`).
     ConvertedTo(Unit),
+    /// A dimensionless unit of any kind, converted to the coherent unit of its kind (its base
+    /// units, with scale 1): `sin` takes `90°` as `π/2 rad`, and `50 %` as `0.5`.
+    AnyDimensionless,
 }
 
 /// The stored form of a [`Requirement`]: the argument by its index.
@@ -116,6 +118,7 @@ enum Need {
     Any,
     SameKindAs(usize),
     ConvertedTo(Unit),
+    AnyDimensionless,
 }
 
 /// Whether an argument may be a reading, in a point unit (`20 °C`).
@@ -133,7 +136,7 @@ pub enum ResultUnit<'s> {
     Number,
     /// The unit that argument has after its conversion: `maximum`, `copysign`.
     UnitOf(Argument<'s>),
-    /// This unit: `rad` for `arcsin`.
+    /// This unit, whatever the arguments' units.
     Unit(Unit),
     /// The product of the arguments' units to these powers: `[(x, 1), (y, 1)]` for `multiply`,
     /// `[(x, 1/2)]` for `sqrt`.
@@ -164,6 +167,7 @@ impl<'s> SignatureBuilder<'s> {
             Requirement::Any => Need::Any,
             Requirement::SameKindAs(a) => Need::SameKindAs(a.index),
             Requirement::ConvertedTo(unit) => Need::ConvertedTo(unit),
+            Requirement::AnyDimensionless => Need::AnyDimensionless,
         };
         self.requirements.push((need, readings));
         Argument {
@@ -307,6 +311,21 @@ fn is_reading(unit: &Unit) -> bool {
     matches!(unit, Unit::Point(_))
 }
 
+/// The coherent unit of `unit`'s kind, its base units with scale 1 (`rad` for `°`, `1` for `%`),
+/// if `unit` is dimensionless.
+fn coherent_dimensionless(unit: &Unit) -> Result<Unit, QuantityError> {
+    if !unit.dimension().has_dimensionless_signature() {
+        return Err(QuantityError::NotDimensionless {
+            unit: unit.to_string(),
+        });
+    }
+    let delta = match unit {
+        Unit::Delta(delta) => delta,
+        Unit::Point(point) => point.delta(),
+    };
+    Ok(Unit::Delta(delta.to_base()?.1))
+}
+
 /// The plan of a signature built with [`Signature::new`]: each argument checked and converted by
 /// its requirement, then each result's unit.
 fn general_plan(
@@ -316,7 +335,7 @@ fn general_plan(
     policy: &CompatPolicy,
 ) -> Result<Plan, QuantityError> {
     let mut conversions: Vec<Option<Converter>> = Vec::with_capacity(units.len());
-    let mut converted: Vec<&Unit> = Vec::with_capacity(units.len());
+    let mut converted: Vec<Cow<'_, Unit>> = Vec::with_capacity(units.len());
     for ((need, readings), &unit) in requirements.iter().zip(units) {
         if *readings == Readings::Rejected && is_reading(unit) {
             return Err(QuantityError::ReadingArgument {
@@ -325,23 +344,24 @@ fn general_plan(
         }
         let target = match need {
             Need::Any => None,
-            Need::ConvertedTo(t) => Some(t),
+            Need::ConvertedTo(t) => Some(Cow::Borrowed(t)),
             Need::SameKindAs(i) if is_reading(unit) != is_reading(units[*i]) => {
                 return Err(QuantityError::ReadingAndDifference {
                     left: units[*i].to_string(),
                     right: unit.to_string(),
                 });
             }
-            Need::SameKindAs(i) => Some(units[*i]),
+            Need::SameKindAs(i) => Some(Cow::Borrowed(units[*i])),
+            Need::AnyDimensionless => Some(Cow::Owned(coherent_dimensionless(unit)?)),
         };
         match target {
             Some(target) => {
-                conversions.push(Some(unit.converter_to_with(target, policy)?));
+                conversions.push(Some(unit.converter_to_with(&target, policy)?));
                 converted.push(target);
             }
             None => {
                 conversions.push(None);
-                converted.push(unit);
+                converted.push(Cow::Borrowed(unit));
             }
         }
     }
@@ -349,7 +369,7 @@ fn general_plan(
         .iter()
         .map(|gives| match gives {
             Gives::Number => Ok(None),
-            Gives::UnitOf(i) => Ok(Some(converted[*i].clone())),
+            Gives::UnitOf(i) => Ok(Some(converted[*i].clone().into_owned())),
             Gives::Unit(u) => Ok(Some(u.clone())),
             Gives::Product(factors) => {
                 let mut product = Unit::Delta(DeltaUnit::dimensionless());
@@ -559,6 +579,43 @@ mod tests {
         let exp = converted_to_number(unit(&ureg, "1"));
         let plan = plan_in(&exp, &ureg, &["m/km"], &CompatPolicy::strict()).unwrap();
         assert_eq!(conversions(&plan), [Some((1e-3, 0.0))]);
+    }
+
+    /// A function of one dimensionless argument of any kind, giving a number: `sin`.
+    fn any_dimensionless_to_number() -> Signature {
+        Signature::new(|s| {
+            s.argument(Requirement::AnyDimensionless, Readings::Rejected);
+            s.result(ResultUnit::Number);
+        })
+    }
+
+    #[test]
+    fn a_dimensionless_unit_converts_to_its_coherent_unit() {
+        let plan = strict_plan(&any_dimensionless_to_number(), &["m/km"]).unwrap();
+        assert_eq!(conversions(&plan), [Some((1e-3, 0.0))]);
+        for unit in ["rad", "1", ""] {
+            let plan = strict_plan(&any_dimensionless_to_number(), &[unit]).unwrap();
+            assert_eq!(conversions(&plan), [Some((1.0, 0.0))], "{unit}");
+        }
+    }
+
+    #[test]
+    fn the_unit_of_a_dimensionless_argument_is_its_coherent_unit() {
+        let identity = Signature::new(|s| {
+            let x = s.argument(Requirement::AnyDimensionless, Readings::Rejected);
+            s.result(ResultUnit::UnitOf(x));
+        });
+        let plan = strict_plan(&identity, &["m/km"]).unwrap();
+        assert_eq!(outputs(&plan), [some("1")]);
+    }
+
+    #[test]
+    fn a_unit_with_a_dimension_is_not_dimensionless() {
+        let err = strict_plan(&any_dimensionless_to_number(), &["m"]).unwrap_err();
+        assert!(
+            matches!(err, QuantityError::NotDimensionless { .. }),
+            "{err}"
+        );
     }
 
     #[test]

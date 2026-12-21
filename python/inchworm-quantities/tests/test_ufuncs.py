@@ -14,6 +14,7 @@ from inchworm_quantities import (
     Quantity,
     QuantityError,
     UnitError,
+    UnitRegistry,
     allow,
     get_default_registry,
 )
@@ -46,8 +47,9 @@ ACCEPTED: dict[str, tuple[Callable[[], Any], list[tuple[Any, str | None]]]] = {
     "ldexp": (lambda: np.ldexp(Q(3, "m"), 2), [(12, "m")]),
     "heaviside": (lambda: np.heaviside(Q(-1, "m"), 0.5), [(0, None)]),
     "trigonometric": (lambda: np.sin(Q(90, "deg")), [(1, None)]),
-    "inverse trigonometric": (lambda: np.arcsin(Q(1, "1")), [(math.pi / 2, "rad")]),
-    "arctan2": (lambda: np.arctan2(Q(1, "km"), Q(1000, "m")), [(math.pi / 4, "rad")]),
+    "trigonometric of a ratio": (lambda: np.sin(Q(50, "%")), [(math.sin(0.5), None)]),
+    "inverse trigonometric": (lambda: np.arcsin(Q(1, "1")), [(math.pi / 2, None)]),
+    "arctan2": (lambda: np.arctan2(Q(1, "km"), Q(1000, "m")), [(math.pi / 4, None)]),
     "dimensionless": (lambda: np.exp(Q(5, "%")), [(math.exp(0.05), None)]),
     "dimensionless, two": (
         lambda: np.logaddexp(Q(0, "1"), Q(0, "1")),
@@ -67,8 +69,7 @@ REJECTED: dict[str, tuple[Callable[[], Any], type[Exception]]] = {
     "a reading and a difference": (lambda: np.less(Q(20, "degC"), Q(5, "K")), QuantityError),
     "comparison of two kinds": (lambda: np.equal(Q(1, "m"), Q(1, "s")), UnitError),
     "sign of a reading": (lambda: np.sign(Q(-5, "degC")), QuantityError),
-    "trigonometric of a length": (lambda: np.sin(Q(1, "m")), UnitError),
-    "trigonometric of a number": (lambda: np.sin(Q(0.5, "1")), UnitError),
+    "trigonometric of a length": (lambda: np.sin(Q(1, "m")), QuantityError),
     "dimensionless, an angle": (lambda: np.exp(Q(30, "deg")), UnitError),
     "dimensionless, a length": (lambda: np.exp(Q(1, "m")), UnitError),
     "a length and a plain number": (lambda: np.add(Q(1, "m"), 0), UnitError),
@@ -123,7 +124,7 @@ def test_arguments_are_normalised():
 
 def test_a_policy_permits_partially_compatible_kinds():
     with allow(CompatRule.all_partial()):
-        check(np.sin(Q(0.5, "1")), (math.sin(0.5), None))
+        check(np.exp(Q(90, "deg")), (math.exp(math.pi / 2), None))
 
 
 def test_float_magnitudes_give_float_quantities():
@@ -166,3 +167,8 @@ def test_another_type_with_its_own_ufuncs_is_left_to_it():
             return "handled by Other"
 
     assert np.add(Q(1, "m"), Other()) == "handled by Other"
+
+
+def test_trigonometry_works_in_any_registry():
+    other = UnitRegistry.standard()  # not the default registry
+    check(np.sin(Q(90, other.parse("deg"))), (1, None))
