@@ -3,3 +3,8 @@
 # never calls them, so the stubs leave them out. `__rmul__` and `__rtruediv__` are real
 # (`2 * q`, `2 / q`) and declared.
 inchworm_quantities.Quantity.__r(add|sub)__
+
+# `__array__` only raises, refusing NumPy's conversion to a plain array. Declared in the stubs, it
+# would make quantities array-like to NumPy's stubs, which would then type `np.mean(q)` as a plain
+# float and `np.sqrt(q)` as a plain array.
+inchworm_quantities.Quantity.__array__

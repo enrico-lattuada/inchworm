@@ -560,6 +560,23 @@ impl PyQuantity {
         )
     }
 
+    /// Refuses NumPy's conversion to a plain array (`np.asarray(q)`, `np.array([q, q])`), which
+    /// would box each quantity as one object instead of giving its values: `magnitude` gives the
+    /// values, and `np.stack` builds one quantity from several.
+    #[pyo3(signature = (dtype = None, copy = None))]
+    fn __array__(
+        &self,
+        dtype: Option<&Bound<'_, PyAny>>,
+        copy: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        let _ = (dtype, copy);
+        Err(PyTypeError::new_err(
+            "a quantity does not convert to a plain array: NumPy would box it as one object, \
+             not its values; use q.magnitude for the values, or np.stack([...]) to build a \
+             quantity from several",
+        ))
+    }
+
     /// NumPy's ufuncs on quantities (`np.sqrt(q)`, `np.maximum(a, b)`): each converts its
     /// inputs and gives its results the units its signature says.
     #[pyo3(signature = (ufunc, method, *inputs, **kwargs))]

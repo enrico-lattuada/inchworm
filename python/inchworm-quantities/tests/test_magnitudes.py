@@ -126,6 +126,17 @@ def test_an_array_on_the_left_gives_a_quantity():
     assert quotient.unit == Quantity(1, "1/s").unit
 
 
+@pytest.mark.parametrize(
+    "convert",
+    [np.asarray, np.array, lambda q: np.array([q, q])],
+    ids=["asarray", "array", "an array of quantities"],
+)
+def test_quantities_do_not_become_plain_arrays(convert: Callable[[Quantity], object]):
+    for quantity in [arrays(1, "m"), floats(1, "m")]:
+        with pytest.raises(TypeError, match="magnitude"):
+            convert(quantity)
+
+
 def test_equality_is_structural_and_elementwise():
     lengths = Quantity(np.array([1.0, 2.0]), "m")
     np.testing.assert_array_equal(lengths == Quantity(np.array([1.0, 3.0]), "m"), [True, False])
