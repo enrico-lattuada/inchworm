@@ -126,10 +126,20 @@ def test_an_array_on_the_left_gives_a_quantity():
     assert quotient.unit == Quantity(1, "1/s").unit
 
 
+def test_equality_is_structural_and_elementwise():
+    lengths = Quantity(np.array([1.0, 2.0]), "m")
+    np.testing.assert_array_equal(lengths == Quantity(np.array([1.0, 3.0]), "m"), [True, False])
+    np.testing.assert_array_equal(lengths == Quantity(1, "m"), [True, False])
+    np.testing.assert_array_equal(lengths != Quantity(np.array([1.0, 3.0]), "m"), [False, True])
+    # In different units no element is equal, even where the lengths are.
+    np.testing.assert_array_equal(lengths == Quantity(np.array([1.0, 2.0]), "km"), [False, False])
+    np.testing.assert_array_equal(lengths != Quantity(np.array([1.0, 2.0]), "km"), [True, True])
+    assert Quantity(Fraction(1, 3), "m") == Quantity(Fraction(1, 3), "m")
+    assert Quantity(Fraction(1, 3), "m") != Quantity(Fraction(1, 3), "km")
+
+
 def test_comparisons_are_not_supported_yet():
     distance = arrays(1, "m")
-    with pytest.raises(TypeError, match="== is not supported yet"):
-        _ = distance == arrays(1, "m")
     with pytest.raises(TypeError, match="is_close is not supported yet"):
         distance.is_close(distance)
     with pytest.raises(TypeError, match="physical_cmp is not supported yet"):

@@ -12,8 +12,9 @@ use inchworm_units::{DeltaUnit, Unit, UnitError};
 use pyo3::{
     exceptions::PyTypeError,
     prelude::*,
+    pyclass::CompareOp,
     sync::PyOnceLock,
-    types::{IntoPyDict, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple},
+    types::{IntoPyDict, PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple},
 };
 
 use crate::{
@@ -198,6 +199,36 @@ impl PyQuantity {
             ))),
         }
     }
+
+    /// `self == other` or `self != other` (`op`), structurally: the magnitudes compared by `op`
+    /// in the same units; in different units, every element unequal, in the shape of that
+    /// comparison.
+    fn structural(&self, other: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<Py<PyAny>> {
+        let py = other.py();
+        let unequal = matches!(op, CompareOp::Ne);
+        let Ok(other) = other.cast::<Self>() else {
+            return Ok(PyBool::new(py, unequal).to_owned().into_any().unbind());
+        };
+        let other = other.get();
+        if let (Inner::Float(a), Inner::Float(b)) = (&self.0, &other.0) {
+            return Ok(PyBool::new(py, (a == b) != unequal)
+                .to_owned()
+                .into_any()
+                .unbind());
+        }
+        let compared = self
+            .magnitude_py(py)
+            .rich_compare(other.magnitude_py(py), op)?;
+        if self.unit_ref() == other.unit_ref() {
+            return Ok(compared.unbind());
+        }
+        let all = PyBool::new(py, unequal);
+        Ok(match op {
+            CompareOp::Ne => compared.bitor(all)?,
+            _ => compared.bitand(all)?,
+        }
+        .unbind())
+    }
 }
 
 #[pymethods]
@@ -343,12 +374,15 @@ impl PyQuantity {
     }
 
     /// Structural equality: the same magnitude in the same unit (`1 km != 1000 m`; see
-    /// `is_close`). Not supported yet for magnitudes other than float.
-    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
-        let Ok(other) = other.cast::<Self>() else {
-            return Ok(false);
-        };
-        Ok(self.float("==")? == other.get().float("==")?)
+    /// `is_close`). Elementwise for arrays: equal elements in the same unit, none in different
+    /// units. `False` for any other type.
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        self.structural(other, CompareOp::Eq)
+    }
+
+    /// The negation of `==`, elementwise for arrays.
+    fn __ne__(&self, other: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        self.structural(other, CompareOp::Ne)
     }
 
     /// Whether `self` and `other` are physically equal within the tolerances. False for quantities
