@@ -84,10 +84,16 @@ impl Value {
     /// # Errors
     ///
     /// Returns `TypeError` for a value that cannot be a magnitude: `str`, `bytes`, `None`, a
-    /// `list`/`tuple`, a `dict`.
+    /// `list`/`tuple`, a `dict`, or a quantity, whose unit would be lost inside another.
     fn new(value: &Bound<'_, PyAny>) -> PyResult<Self> {
         if value.is_instance_of::<PyFloat>() || value.is_instance_of::<PyInt>() {
             return Ok(Self::Float(value.extract()?));
+        }
+        if value.is_instance_of::<PyQuantity>() {
+            return Err(PyTypeError::new_err(
+                "a magnitude cannot be a quantity; use q.to(unit) to change its unit, or \
+                q.magnitude for its value",
+            ));
         }
         if value.is_none()
             || value.is_instance_of::<PyString>()

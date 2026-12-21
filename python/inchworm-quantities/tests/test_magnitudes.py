@@ -113,6 +113,12 @@ def test_rejects_values_that_are_not_magnitudes(value: object):
         Quantity(value, "m")  # type: ignore[arg-type]
 
 
+def test_rejects_a_quantity_as_a_magnitude():
+    for quantity in [floats(1, "m"), arrays(1, "m")]:
+        with pytest.raises(TypeError, match="q.to"):
+            Quantity(quantity, "s")
+
+
 def test_python_errors_propagate():
     with pytest.raises(ValueError, match="broadcast"):
         Quantity(np.arange(2.0), "m") + Quantity(np.arange(3.0), "m")

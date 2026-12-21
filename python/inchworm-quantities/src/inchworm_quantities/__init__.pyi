@@ -45,7 +45,8 @@ __version__: str
 class _Magnitude(Protocol):
     """What a quantity accepts as a magnitude: a number or an array, any value with arithmetic (an
     ndarray, a Fraction, ...). Not a str, bytes, list, tuple, dict or None, which have no `/` or
-    unary `-`: the same values the runtime rejects."""
+    unary `-`: the same values the runtime rejects, except a quantity, which has arithmetic too and
+    is rejected only at run time."""
     def __add__(self, other: Any, /) -> Any: ...
     def __sub__(self, other: Any, /) -> Any: ...
     def __mul__(self, other: Any, /) -> Any: ...
