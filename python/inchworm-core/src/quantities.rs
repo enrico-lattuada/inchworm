@@ -3,6 +3,7 @@
 
 mod convert;
 mod lazy;
+mod numpy;
 
 use std::cmp::Ordering;
 
@@ -460,11 +461,17 @@ impl PyQuantity {
         )
     }
 
-    /// `None`: NumPy then leaves `ndarray * quantity` to `Quantity.__rmul__` instead of making
-    /// an array of quantities. Until NumPy's functions are supported.
-    #[classattr]
-    fn __array_ufunc__(py: Python<'_>) -> Py<PyAny> {
-        py.None()
+    /// NumPy's ufuncs on quantities (`np.sqrt(q)`, `np.maximum(a, b)`): each converts its
+    /// inputs and gives its results the units its signature says.
+    #[pyo3(signature = (ufunc, method, *inputs, **kwargs))]
+    fn __array_ufunc__<'py>(
+        &self,
+        ufunc: &Bound<'py, PyAny>,
+        method: &str,
+        inputs: &Bound<'py, PyTuple>,
+        kwargs: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Py<PyAny>> {
+        numpy::ufunc::array_ufunc(ufunc, method, inputs, kwargs)
     }
 }
 
@@ -520,6 +527,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(function)?;
     }
     m.add_class::<PyQuantity>()?;
+    m.add("_numpy_ufuncs", numpy::ufunc::support())?;
     m.add("QuantityError", m.py().get_type::<PyQuantityError>())?;
     Ok(())
 }
