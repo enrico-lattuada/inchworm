@@ -168,10 +168,19 @@ def test_closeness_is_symmetric_with_an_absolute_floor():
     np.testing.assert_array_equal(zero.is_close(tiny, abs_tol=1e-6), [True])
 
 
-def test_comparisons_are_not_supported_yet():
-    distance = arrays(1, "m")
-    with pytest.raises(TypeError, match="physical_cmp is not supported yet"):
-        distance.physical_cmp(distance)
+def test_scalars_have_a_physical_order():
+    assert Quantity(Fraction(1, 2), "km").physical_cmp(Quantity(400, "m")) == 1
+    assert Quantity(Fraction(1, 2), "km").physical_cmp(Quantity(500, "m")) == 0
+    assert Quantity(np.float32(1), "km").physical_cmp(Quantity(Fraction(1001), "m")) == -1
+    assert Quantity(Fraction(1), "m").physical_cmp(Quantity(Fraction(1), "s")) is None
+    assert Quantity(np.float32("nan"), "m").physical_cmp(Quantity(np.float32(1), "m")) is None
+
+
+def test_arrays_have_no_physical_order():
+    with pytest.raises(TypeError, match="np.less"):
+        arrays(1, "m").physical_cmp(Quantity(1, "m"))
+    with pytest.raises(TypeError, match="np.less"):
+        Quantity(1, "m").physical_cmp(arrays(1, "m"))
 
 
 def test_copies_copy_the_magnitude():

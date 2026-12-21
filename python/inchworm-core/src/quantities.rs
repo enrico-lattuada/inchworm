@@ -190,14 +190,39 @@ impl PyQuantity {
         ))
     }
 
-    /// The float quantity, or a `TypeError` naming `what` for any other magnitude.
-    fn float(&self, what: &str) -> PyResult<&Quantity<f64>> {
-        match &self.0 {
-            Inner::Float(q) => Ok(q),
-            Inner::Object(_) => Err(PyTypeError::new_err(format!(
-                "{what} is not supported yet for magnitudes other than float"
-            ))),
+    /// The physical order of `self` and `other`, of which at least one has a magnitude other
+    /// than float: compared in base units by Python's `<` and `==`. A `TypeError` for arrays.
+    fn object_cmp(&self, py: Python<'_>, other: &Self) -> PyResult<Option<Ordering>> {
+        let (left, right) = (self.magnitude_py(py), other.magnitude_py(py));
+        for magnitude in [&left, &right] {
+            let dimensions = match magnitude.getattr_opt("ndim")? {
+                Some(ndim) => ndim.extract::<usize>()?,
+                None => 0,
+            };
+            if dimensions > 0 {
+                return Err(PyTypeError::new_err(
+                    "arrays have no single physical order; compare them elementwise with \
+                    np.less, np.equal, or np.greater",
+                ));
+            }
         }
+        let Some((a, b)) = self
+            .lazy(Lazy::Left)
+            .in_common_base_units(&other.lazy(Lazy::Right))
+        else {
+            return Ok(None);
+        };
+        let a = a.eval(&left, Some(&right))?;
+        let b = b.eval(&left, Some(&right))?;
+        Ok(if a.lt(&b)? {
+            Some(Ordering::Less)
+        } else if a.eq(&b)? {
+            Some(Ordering::Equal)
+        } else if a.gt(&b)? {
+            Some(Ordering::Greater)
+        } else {
+            None
+        })
     }
 
     /// `self == other` or `self != other` (`op`), structurally: the magnitudes compared by `op`
@@ -434,13 +459,14 @@ impl PyQuantity {
 
     /// -1, 0, or 1 as `self` is physically less than, equal to, or greater than `other`; `None`
     /// when they do not compare (incompatible dimensions, a reading and a difference, NaN).
-    fn physical_cmp(&self, other: &Self) -> PyResult<Option<i8>> {
-        let (a, b) = (self.float("physical_cmp")?, other.float("physical_cmp")?);
-        Ok(a.physical_cmp(b).map(|cmp| match cmp {
-            Ordering::Less => -1,
-            Ordering::Equal => 0,
-            Ordering::Greater => 1,
-        }))
+    /// Arrays have no single order: compare them elementwise with `np.less`, `np.equal`, or
+    /// `np.greater`.
+    fn physical_cmp(&self, py: Python<'_>, other: &Self) -> PyResult<Option<i8>> {
+        let ordering = match (&self.0, &other.0) {
+            (Inner::Float(a), Inner::Float(b)) => a.physical_cmp(b),
+            _ => self.object_cmp(py, other)?,
+        };
+        Ok(ordering.map(|ordering| ordering as i8))
     }
 
     /// This quantity in `system`'s units. A reading is returned unchanged.
