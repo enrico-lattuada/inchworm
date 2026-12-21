@@ -132,16 +132,44 @@ def test_equality_is_structural_and_elementwise():
     np.testing.assert_array_equal(lengths == Quantity(1, "m"), [True, False])
     np.testing.assert_array_equal(lengths != Quantity(np.array([1.0, 3.0]), "m"), [False, True])
     # In different units no element is equal, even where the lengths are.
-    np.testing.assert_array_equal(lengths == Quantity(np.array([1.0, 2.0]), "km"), [False, False])
-    np.testing.assert_array_equal(lengths != Quantity(np.array([1.0, 2.0]), "km"), [True, True])
+    np.testing.assert_array_equal(
+        lengths == Quantity(np.array([1.0, 2.0]), "km"), [False, False], strict=True
+    )
+    np.testing.assert_array_equal(
+        lengths != Quantity(np.array([1.0, 2.0]), "km"), [True, True], strict=True
+    )
     assert Quantity(Fraction(1, 3), "m") == Quantity(Fraction(1, 3), "m")
     assert Quantity(Fraction(1, 3), "m") != Quantity(Fraction(1, 3), "km")
 
 
+def test_closeness_is_physical_and_elementwise():
+    lengths = Quantity(np.array([1.0, 2.0]), "km")
+    close = lengths.is_close(Quantity(np.array([1000.0, 2001.0]), "m"))
+    np.testing.assert_array_equal(close, [True, False])
+    np.testing.assert_array_equal(lengths.is_close(Quantity(1000, "m")), [True, False])
+    readings = Quantity(np.array([0.0, 10.0]), "degC")
+    np.testing.assert_array_equal(
+        readings.is_close(Quantity(np.array([32.0, 50.0]), "degF")), [True, True]
+    )
+    assert Quantity(Fraction(1, 2), "km").is_close(Quantity(500, "m"))
+    # Quantities that do not compare are not close, element by element.
+    np.testing.assert_array_equal(
+        lengths.is_close(Quantity(np.array([1.0, 2.0]), "s")), [False, False], strict=True
+    )
+
+
+def test_closeness_is_symmetric_with_an_absolute_floor():
+    # Unlike `np.isclose`, `rel_tol` scales the larger magnitude, whichever comes first.
+    one, more = Quantity(np.array([1.0]), "m"), Quantity(np.array([1.1]), "m")
+    np.testing.assert_array_equal(one.is_close(more, rel_tol=0.095), [True])
+    np.testing.assert_array_equal(more.is_close(one, rel_tol=0.095), [True])
+    zero, tiny = Quantity(np.array([0.0]), "m"), Quantity(np.array([1e-9]), "m")
+    np.testing.assert_array_equal(zero.is_close(tiny), [False])
+    np.testing.assert_array_equal(zero.is_close(tiny, abs_tol=1e-6), [True])
+
+
 def test_comparisons_are_not_supported_yet():
     distance = arrays(1, "m")
-    with pytest.raises(TypeError, match="is_close is not supported yet"):
-        distance.is_close(distance)
     with pytest.raises(TypeError, match="physical_cmp is not supported yet"):
         distance.physical_cmp(distance)
 

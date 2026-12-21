@@ -33,10 +33,11 @@ impl<M: Magnitude> Quantity<M> {
         Some(Unit::Delta(delta.to_base().ok()?.1))
     }
 
-    /// The magnitudes of `self` and `other` in the same base units, or `None` if the two are not
-    /// comparable: of different kinds, of dimensions that are not fully compatible, or not
-    /// convertible.
-    fn in_common_base_units(&self, other: &Self) -> Option<(M::Output, M::Output)> {
+    /// The magnitudes of `self` and `other` in the same base units, which
+    /// [`physical_cmp`](Self::physical_cmp) and [`is_close`](Self::is_close) compare: `1 km` and
+    /// `500 m` as `1000` and `500`. `None` if the two are not comparable: of different kinds, of
+    /// dimensions that are not fully compatible, or not convertible.
+    pub fn in_common_base_units(&self, other: &Self) -> Option<(M::Output, M::Output)> {
         // Comparing in base units, not in either operand's unit, makes the result the same
         // whichever operand comes first.
         let base = self.base_unit()?;

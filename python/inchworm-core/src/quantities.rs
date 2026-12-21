@@ -216,18 +216,29 @@ impl PyQuantity {
                 .into_any()
                 .unbind());
         }
+        if self.unit_ref() != other.unit_ref() {
+            return Ok(self.filled(other, py, unequal)?.unbind());
+        }
         let compared = self
             .magnitude_py(py)
             .rich_compare(other.magnitude_py(py), op)?;
-        if self.unit_ref() == other.unit_ref() {
-            return Ok(compared.unbind());
-        }
-        let all = PyBool::new(py, unequal);
-        Ok(match op {
-            CompareOp::Ne => compared.bitor(all)?,
-            _ => compared.bitand(all)?,
-        }
-        .unbind())
+        Ok(compared.unbind())
+    }
+
+    /// `value` for each element of the magnitudes of `self` and `other` broadcast together: an
+    /// array of it for arrays, `value` itself for scalars. The answer of an elementwise
+    /// comparison that does not depend on the magnitudes.
+    fn filled<'py>(
+        &self,
+        other: &Self,
+        py: Python<'py>,
+        value: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let compared = self
+            .magnitude_py(py)
+            .rich_compare(other.magnitude_py(py), CompareOp::Eq)?;
+        // `x & False` is `False` and `False ^ value` is `value`, elementwise for arrays.
+        compared.bitand(false)?.bitxor(value)
     }
 }
 
@@ -385,12 +396,40 @@ impl PyQuantity {
         self.structural(other, CompareOp::Ne)
     }
 
-    /// Whether `self` and `other` are physically equal within the tolerances. False for quantities
-    /// that do not compare.
+    /// Whether `self` and `other` are physically equal within the tolerances, compared in base
+    /// units: `|a - b| <= max(rel_tol * max(|a|, |b|), abs_tol)`, elementwise for arrays. `False`,
+    /// for each element, for quantities that do not compare.
     #[pyo3(signature = (other, *, rel_tol = 1e-9, abs_tol = 0.0))]
-    fn is_close(&self, other: &Self, rel_tol: f64, abs_tol: f64) -> PyResult<bool> {
-        let (a, b) = (self.float("is_close")?, other.float("is_close")?);
-        Ok(a.is_close(b, rel_tol, abs_tol))
+    fn is_close<'py>(
+        &self,
+        py: Python<'py>,
+        other: &Self,
+        rel_tol: f64,
+        abs_tol: f64,
+    ) -> PyResult<Py<PyAny>> {
+        if let (Inner::Float(a), Inner::Float(b)) = (&self.0, &other.0) {
+            return Ok(PyBool::new(py, a.is_close(b, rel_tol, abs_tol))
+                .to_owned()
+                .into_any()
+                .unbind());
+        }
+        let Some((a, b)) = self
+            .lazy(Lazy::Left)
+            .in_common_base_units(&other.lazy(Lazy::Right))
+        else {
+            return Ok(self.filled(other, py, false)?.unbind());
+        };
+        let (left, right) = (self.magnitude_py(py), other.magnitude_py(py));
+        let a = a.eval(&left, Some(&right))?;
+        let b = b.eval(&left, Some(&right))?;
+        // `d <= max(x, y, z)` is `d <= x or d <= y or d <= z`: written with `|`, it holds
+        // elementwise for arrays, with no `max` of arrays.
+        let difference = a.sub(&b)?.abs()?;
+        let within = |bound| difference.rich_compare(bound, CompareOp::Le);
+        let close = within(abs_tol.into_pyobject(py)?.into_any())?
+            .bitor(within(a.abs()?.mul(rel_tol)?)?)?
+            .bitor(within(b.abs()?.mul(rel_tol)?)?)?;
+        Ok(close.unbind())
     }
 
     /// -1, 0, or 1 as `self` is physically less than, equal to, or greater than `other`; `None`
