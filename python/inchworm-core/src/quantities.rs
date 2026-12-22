@@ -153,7 +153,70 @@ impl Value {
 enum Operand<'py> {
     Quantity(PyRef<'py, PyQuantity>),
     Unit(PyRef<'py, PyUnit>),
-    Value(Bound<'py, PyAny>),
+    Value(MagnitudeOperand<'py>),
+}
+
+/// numbers.Number, fetched on first use.
+static NUMBER: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+
+/// Returns whether an operator takes `value` as a magnitude: a number (any `numbers.Number`) or
+/// an array (any object with `__array_namespace__`, the marker of the Python array API standard).
+fn is_magnitude(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    if value.is_instance_of::<PyFloat>() || value.is_instance_of::<PyInt>() {
+        return Ok(true);
+    }
+    if value.hasattr("__array_namespace__")? {
+        return Ok(true);
+    }
+    let py = value.py();
+    let number = NUMBER.get_or_try_init(py, || {
+        Ok::<_, PyErr>(py.import("numbers")?.getattr("Number")?.unbind())
+    })?;
+    value.is_instance(number.bind(py))
+}
+
+/// An operand that an operator takes as a magnitude: a number or an array. For any other operand
+/// the operator returns `NotImplemented`, as PyO3 does when it cannot extract an argument, and
+/// Python then asks that operand: a container of quantities, such as a pandas Series, applies the
+/// operation to each of its elements.
+struct MagnitudeOperand<'py>(Bound<'py, PyAny>);
+
+impl<'py> FromPyObject<'_, 'py> for MagnitudeOperand<'py> {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if is_magnitude(&value)? {
+            return Ok(Self(value.to_owned()));
+        }
+        Err(left_to_the_operand())
+    }
+}
+
+/// The error for an operand that is not for this operator to handle. PyO3 turns it into
+/// `NotImplemented`, so its message is never shown.
+fn left_to_the_operand() -> PyErr {
+    PyTypeError::new_err("the operand handles this operation")
+}
+
+/// The other side of `==` and `!=`: a quantity, or a number, or an array, which no quantity
+/// equals. Any other operand is left to its own type, as for [`MagnitudeOperand`].
+enum Comparand<'py> {
+    Quantity(Bound<'py, PyQuantity>),
+    Magnitude,
+}
+
+impl<'py> FromPyObject<'_, 'py> for Comparand<'py> {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(quantity) = value.cast::<PyQuantity>() {
+            return Ok(Self::Quantity(quantity.to_owned()));
+        }
+        if is_magnitude(&value)? {
+            return Ok(Self::Magnitude);
+        }
+        Err(left_to_the_operand())
+    }
 }
 
 impl PyQuantity {
@@ -279,10 +342,14 @@ impl PyQuantity {
     /// `self == other` or `self != other` (`op`), structurally: the magnitudes compared by `op`
     /// in the same units; in different units, every element unequal, in the shape of that
     /// comparison.
-    fn structural(&self, other: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<Py<PyAny>> {
-        let py = other.py();
+    fn structural(
+        &self,
+        py: Python<'_>,
+        other: Comparand<'_>,
+        op: CompareOp,
+    ) -> PyResult<Py<PyAny>> {
         let unequal = matches!(op, CompareOp::Ne);
-        let Ok(other) = other.cast::<Self>() else {
+        let Comparand::Quantity(other) = other else {
             return Ok(PyBool::new(py, unequal).to_owned().into_any().unbind());
         };
         let other = other.get();
@@ -466,7 +533,7 @@ impl PyQuantity {
                 |q| times_unit(q, &unit.0, Unit::try_mul),
                 |q| times_unit(q, &unit.0, Unit::try_mul),
             ),
-            Operand::Value(value) => match Value::new(&value)? {
+            Operand::Value(MagnitudeOperand(value)) => match Value::new(&value)? {
                 Value::Float(n) => self.unary(py, |q| q.try_mul_scalar(n), |q| q.try_mul_scalar(n)),
                 Value::Object(_) => {
                     let rhs = Self::dimensionless(&value)?;
@@ -484,7 +551,7 @@ impl PyQuantity {
                 |q| times_unit(q, &unit.0, Unit::try_div),
                 |q| times_unit(q, &unit.0, Unit::try_div),
             ),
-            Operand::Value(value) => match Value::new(&value)? {
+            Operand::Value(MagnitudeOperand(value)) => match Value::new(&value)? {
                 Value::Float(n) => self.unary(py, |q| q.try_div_scalar(n), |q| q.try_div_scalar(n)),
                 Value::Object(_) => {
                     let rhs = Self::dimensionless(&value)?;
@@ -494,21 +561,27 @@ impl PyQuantity {
         }
     }
 
-    fn __rmul__(&self, py: Python<'_>, lhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        match Value::new(lhs)? {
+    fn __rmul__(&self, py: Python<'_>, lhs: MagnitudeOperand<'_>) -> PyResult<Self> {
+        match Value::new(&lhs.0)? {
             Value::Float(n) => self.unary(py, |q| q.try_mul_scalar(n), |q| q.try_mul_scalar(n)),
-            Value::Object(_) => {
-                Self::dimensionless(lhs)?.binary(self, py, |a, b| a.try_mul(b), |a, b| a.try_mul(b))
-            }
+            Value::Object(_) => Self::dimensionless(&lhs.0)?.binary(
+                self,
+                py,
+                |a, b| a.try_mul(b),
+                |a, b| a.try_mul(b),
+            ),
         }
     }
 
-    fn __rtruediv__(&self, py: Python<'_>, lhs: &Bound<'_, PyAny>) -> PyResult<Self> {
-        match Value::new(lhs)? {
+    fn __rtruediv__(&self, py: Python<'_>, lhs: MagnitudeOperand<'_>) -> PyResult<Self> {
+        match Value::new(&lhs.0)? {
             Value::Float(n) => self.unary(py, |q| q.try_scalar_div(n), |q| q.try_scalar_div(n)),
-            Value::Object(_) => {
-                Self::dimensionless(lhs)?.binary(self, py, |a, b| a.try_div(b), |a, b| a.try_div(b))
-            }
+            Value::Object(_) => Self::dimensionless(&lhs.0)?.binary(
+                self,
+                py,
+                |a, b| a.try_div(b),
+                |a, b| a.try_div(b),
+            ),
         }
     }
 
@@ -519,13 +592,13 @@ impl PyQuantity {
     /// Structural equality: the same magnitude in the same unit (`1 km != 1000 m`; see
     /// `is_close`). Elementwise for arrays: equal elements in the same unit, none in different
     /// units. `False` for any other type.
-    fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-        self.structural(other, CompareOp::Eq)
+    fn __eq__(&self, py: Python<'_>, other: Comparand<'_>) -> PyResult<Py<PyAny>> {
+        self.structural(py, other, CompareOp::Eq)
     }
 
     /// The negation of `==`, elementwise for arrays.
-    fn __ne__(&self, other: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-        self.structural(other, CompareOp::Ne)
+    fn __ne__(&self, py: Python<'_>, other: Comparand<'_>) -> PyResult<Py<PyAny>> {
+        self.structural(py, other, CompareOp::Ne)
     }
 
     /// Whether `self` and `other` are physically equal within the tolerances, compared in base

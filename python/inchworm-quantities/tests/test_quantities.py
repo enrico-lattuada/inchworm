@@ -1,6 +1,11 @@
 """The public `inchworm_quantities` package."""
 
 import copy
+import datetime
+import operator
+import unittest.mock
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -169,3 +174,36 @@ def test_the_default_registry_can_be_replaced(ureg: UnitRegistry):
     # A name resolves in the default registry, not in the other operand's.
     with pytest.raises(UnitError, match="cannot mix units"):
         q(ureg, 2, "km").to("m")
+
+
+class Container:
+    """A stand-in for a type that holds quantities, such as a pandas Series: neither a number nor
+    an array, it handles operations with other types itself."""
+
+    def answer(self, other: object) -> str:
+        return "handled by the container"
+
+    __add__ = __sub__ = __mul__ = __truediv__ = answer
+    __radd__ = __rsub__ = __rmul__ = __rtruediv__ = answer
+    __eq__ = __ne__ = answer  # type: ignore[assignment]
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [operator.add, operator.sub, operator.mul, operator.truediv, operator.eq, operator.ne],
+)
+def test_operations_with_other_types_are_left_to_them(operation: Callable[[Any, Any], Any]):
+    assert operation(Quantity(2, "m"), Container()) == "handled by the container"
+    assert operation(Container(), Quantity(2, "m")) == "handled by the container"
+
+
+def test_an_object_with_its_own_equality_is_asked():
+    assert Quantity(2, "m") == unittest.mock.ANY
+    assert (Quantity(2, "m") != unittest.mock.ANY) is False
+
+
+def test_other_objects_are_magnitudes_only_when_given_explicitly():
+    day = datetime.timedelta(days=1)
+    with pytest.raises(TypeError, match="unsupported operand"):
+        Quantity(2, "m") * day
+    assert Quantity(day, "1").magnitude is day

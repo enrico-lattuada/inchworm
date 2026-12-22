@@ -256,3 +256,13 @@ def test_text_forms():
 def test_importing_does_not_import_numpy():
     code = "import sys, inchworm_quantities; assert 'numpy' not in sys.modules"
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_numbers_and_arrays_are_operands():
+    two = Quantity(2, "m")
+    assert two * Fraction(1, 2) == Quantity(1, "m")
+    assert Fraction(1, 2) * two == Quantity(1, "m")
+    product = two * np.array([1.0, 2.0])
+    assert product.unit == two.unit
+    np.testing.assert_array_equal(product.magnitude, [2.0, 4.0])
+    assert (two == np.array([2.0])) is False  # a quantity never equals a bare array
