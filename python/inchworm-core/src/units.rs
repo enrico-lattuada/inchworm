@@ -96,6 +96,69 @@ impl PyUnit {
     fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
         slf
     }
+
+    /// Pickles the unit as its text and its registry's name and version: the registry itself stays
+    /// in this process, and the text is parsed in the default registry of the process that
+    /// unpickles it. Fails for a unit that the default registry of this process would not read
+    /// back, such as one of another registry.
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, PickledUnit)> {
+        let text = self.0.to_string();
+        let registry = match self.0.registry_id() {
+            None => None,
+            Some(_) => {
+                let default = get_default_registry(py)?;
+                let default = &default.borrow(py).0;
+                if !default.parse(&text).is_ok_and(|unit| unit == self.0) {
+                    return Err(PyUnitError::new_err(format!(
+                        "cannot pickle the unit `{text}`: the default registry, in which it would \
+                        be unpickled, does not read `{text}` as this unit; for a unit of another \
+                        registry, make that registry the default with set_default_registry"
+                    )));
+                }
+                Some((default.name().to_owned(), default.version().to_owned()))
+            }
+        };
+        let unpickle = py.import("inchworm_units")?.getattr("_unpickle_unit")?;
+        Ok((unpickle, (text, registry)))
+    }
+}
+
+/// What a pickled unit holds: its text and the name and version of its registry, or `None` for a
+/// unit of no registry (`1`).
+type PickledUnit = (String, Option<(String, String)>);
+
+/// The unit that `Unit.__reduce__` pickled, parsed in the default registry, which must have the
+/// name of the unit's registry. Pickles refer to this function by name: renaming it, or changing
+/// its parameters, makes existing pickles unreadable.
+#[pyfunction]
+#[pyo3(name = "_unpickle_unit")]
+fn unpickle_unit(
+    py: Python<'_>,
+    text: &str,
+    registry: Option<(String, String)>,
+) -> PyResult<PyUnit> {
+    let default = get_default_registry(py)?;
+    let default = &default.borrow(py).0;
+    let Some((name, version)) = registry else {
+        return default.parse(text).map(PyUnit).map_err(to_py);
+    };
+    let registries = format!(
+        "it was pickled with registry `{name}` (version {version}), and the default registry is \
+         `{}` (version {})",
+        default.name(),
+        default.version()
+    );
+    if name != default.name() {
+        return Err(PyUnitError::new_err(format!(
+            "cannot unpickle the unit `{text}`: {registries}; make the same registry the default \
+            with set_default_registry"
+        )));
+    }
+    default.parse(text).map(PyUnit).map_err(|err| {
+        PyUnitError::new_err(format!(
+            "cannot unpickle the unit `{text}`: {err}; {registries}"
+        ))
+    })
 }
 
 /// A conversion from one unit to another, made by `Unit.converter_to`.
@@ -483,6 +546,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     for function in [
         wrap_pyfunction!(get_default_registry, m)?,
         wrap_pyfunction!(set_default_registry, m)?,
+        wrap_pyfunction!(unpickle_unit, m)?,
     ] {
         // PyO3 names the defining module, our `units` submodule; report the public package
         // instead, as the classes do with `module = "inchworm_units"`.

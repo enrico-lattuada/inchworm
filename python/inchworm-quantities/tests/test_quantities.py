@@ -1,7 +1,6 @@
 """The public `inchworm_quantities` package."""
 
 import copy
-from collections.abc import Iterator
 
 import pytest
 
@@ -148,14 +147,6 @@ def test_copies_as_itself(ureg: UnitRegistry):
     assert copy.copy(distance) is distance
     assert copy.deepcopy(distance) is distance
     assert copy.deepcopy({"distance": distance})["distance"] is distance
-
-
-@pytest.fixture
-def restore_default_registry() -> Iterator[None]:
-    """Restores the default registry after a test that sets it: it is process-wide."""
-    previous = get_default_registry()
-    yield
-    set_default_registry(previous)
 
 
 def test_unit_names_resolve_in_the_default_registry():

@@ -13,6 +13,9 @@ from inchworm_core.units import (
     set_default_registry,
 )
 
+# Not public, but pickled units refer to it here.
+from inchworm_core.units import _unpickle_unit as _unpickle_unit
+
 __version__ = version("inchworm-units")
 
 if __version__ != _core_version:

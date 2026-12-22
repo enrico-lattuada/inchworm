@@ -16,6 +16,7 @@ use pyo3::{
     sync::PyOnceLock,
     types::{
         IntoPyDict, PyBool, PyBytes, PyDict, PyFloat, PyInt, PyIterator, PyList, PyString, PyTuple,
+        PyType,
     },
 };
 
@@ -629,6 +630,14 @@ impl PyQuantity {
             }
         };
         Ok(format!("{magnitude}{unit}"))
+    }
+
+    /// Pickles the quantity as `Quantity(magnitude, unit)`; see `Unit` for what its unit needs.
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> (Bound<'py, PyType>, (Bound<'py, PyAny>, PyUnit)) {
+        (py.get_type::<Self>(), (self.magnitude_py(py), self.unit()))
     }
 
     /// For a float magnitude, `self`: such a quantity is immutable. Otherwise a quantity with a
