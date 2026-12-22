@@ -31,8 +31,8 @@ use crate::{
 /// use inchworm_units::{BaseDef, DeltaUnit, UnitRegistry};
 ///
 /// let mut dims = DimRegistry::new("mechanics");
-/// let length = dims.add_base("length", Some("L")).unwrap();
-/// let time = dims.add_base("time", Some("T")).unwrap();
+/// let length = dims.add_base("length").unwrap();
+/// let time = dims.add_base("time").unwrap();
 /// let mut units = UnitRegistry::new("si", dims);
 /// let m = units.add_base(BaseDef::new("meter", "m", &length)).unwrap();
 /// let s = units.add_base(BaseDef::new("second", "s", &time)).unwrap();
@@ -415,7 +415,7 @@ mod tests {
         #[test]
         fn has_single_factor_and_atom_dimension() {
             let mut dim_reg = DimRegistry::new("test-reg");
-            let dim = dim_reg.add_base("X", None).unwrap();
+            let dim = dim_reg.add_base("X").unwrap();
             let atom = make_atom(UnitRegistryId::next(), "x", dim.clone());
             let unit = DeltaUnit::from_atom(&atom);
             assert_eq!(unit.factors().entries(), [(atom, Exp::ONE)]);
@@ -441,8 +441,8 @@ mod tests {
 
     fn m_and_s() -> MAndS {
         let mut dim_reg = DimRegistry::new("test-reg");
-        let length = dim_reg.add_base("length", None).unwrap();
-        let time = dim_reg.add_base("time", None).unwrap();
+        let length = dim_reg.add_base("length").unwrap();
+        let time = dim_reg.add_base("time").unwrap();
         let ureg_id = UnitRegistryId::next();
         let m_atom = make_atom(ureg_id, "m", length.clone());
         let s_atom = make_atom(ureg_id, "s", time.clone());
@@ -461,9 +461,9 @@ mod tests {
     /// `m` and `s`, from two different unit registries.
     fn units_from_two_registries() -> (DeltaUnit, DeltaUnit) {
         let mut dim_reg_a = DimRegistry::new("test-reg-a");
-        let length = dim_reg_a.add_base("length", None).unwrap();
+        let length = dim_reg_a.add_base("length").unwrap();
         let mut dim_reg_b = DimRegistry::new("test-reg-b");
-        let time = dim_reg_b.add_base("time", None).unwrap();
+        let time = dim_reg_b.add_base("time").unwrap();
         let m = DeltaUnit::from_atom(&make_atom(UnitRegistryId::next(), "m", length));
         let s = DeltaUnit::from_atom(&make_atom(UnitRegistryId::next(), "s", time));
         (m, s)
@@ -675,9 +675,9 @@ mod tests {
 
     fn mks() -> Mks {
         let mut dim_reg = DimRegistry::new("test-reg");
-        let length = dim_reg.add_base("length", None).unwrap();
-        let time = dim_reg.add_base("time", None).unwrap();
-        let mass = dim_reg.add_base("mass", None).unwrap();
+        let length = dim_reg.add_base("length").unwrap();
+        let time = dim_reg.add_base("time").unwrap();
+        let mass = dim_reg.add_base("mass").unwrap();
         let ureg_id = UnitRegistryId::next();
         let m_atom = make_atom(ureg_id, "m", length);
         let s_atom = make_atom(ureg_id, "s", time);
@@ -847,7 +847,7 @@ mod tests {
             let m = {
                 use crate::UnitRegistry;
                 let mut dim_reg = DimRegistry::new("test-reg");
-                let length = dim_reg.add_base("length", None).unwrap();
+                let length = dim_reg.add_base("length").unwrap();
                 let mut unit_reg = UnitRegistry::new("test-ureg", dim_reg);
                 unit_reg.add_base(BaseDef::new("m", "m", &length)).unwrap()
             };

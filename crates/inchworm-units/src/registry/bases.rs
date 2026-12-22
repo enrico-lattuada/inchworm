@@ -103,9 +103,9 @@ mod tests {
     /// (`length^2`).
     fn dims() -> (Dimension, Dimension, Dimension, Dimension, Dimension) {
         let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mass = dims.add_base("mass", None).unwrap();
-        let time = dims.add_base("time", None).unwrap();
+        let length = dims.add_base("length").unwrap();
+        let mass = dims.add_base("mass").unwrap();
+        let time = dims.add_base("time").unwrap();
         let force = dims
             .add_derived_expr("force", "mass * length / time^2")
             .unwrap();
@@ -162,8 +162,8 @@ mod tests {
     #[test]
     fn an_uncovered_axis_must_have_power_one_or_minus_one() {
         let mut dims = DimRegistry::new("test-reg");
-        let time = dims.add_base("time", None).unwrap();
-        dims.add_base("length", None).unwrap();
+        let time = dims.add_base("time").unwrap();
+        dims.add_base("length").unwrap();
         let frequency = dims.add_derived_expr("frequency", "1 / time").unwrap();
         let area = dims.add_derived_expr("area", "length^2").unwrap();
         let mut fixture = Fixture::new();
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn an_alias_of_an_axis_is_that_axis() {
         let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
+        let length = dims.add_base("length").unwrap();
         dims.add_alias("distance", "length").unwrap();
         let distance = dims.get("distance").unwrap();
         let mut fixture = Fixture::new();

@@ -82,9 +82,9 @@ mod tests {
     /// angular_velocity/frequency.
     fn dims() -> DimRegistry {
         let mut dims = DimRegistry::new("test-reg");
-        dims.add_base("length", None).unwrap();
-        dims.add_base("mass", None).unwrap();
-        dims.add_base("time", None).unwrap();
+        dims.add_base("length").unwrap();
+        dims.add_base("mass").unwrap();
+        dims.add_base("time").unwrap();
         dims.add_dimensionless_expr("plane_angle", "length / length")
             .unwrap();
         dims.add_derived_expr("energy", "mass * length^2 / time^2")

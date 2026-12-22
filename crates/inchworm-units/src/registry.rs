@@ -66,7 +66,7 @@ pub(crate) const DEFAULT_REGISTRY_VERSION: &str = "0";
 /// use inchworm_units::{BaseDef, UnitRegistry};
 ///
 /// let mut dims = DimRegistry::new("lengths");
-/// let length = dims.add_base("length", Some("L")).unwrap();
+/// let length = dims.add_base("length").unwrap();
 /// let mut units = UnitRegistry::new("si", dims);
 /// units.add_prefix("micro", "\u{3BC}", 1e-6, "si").unwrap(); // Greek mu
 /// units.add_base(BaseDef::new("meter", "m", &length).prefixes(&["si"])).unwrap();
@@ -82,8 +82,8 @@ pub(crate) const DEFAULT_REGISTRY_VERSION: &str = "0";
 /// use inchworm_units::{BaseDef, DerivedDef, UnitRegistry};
 ///
 /// let mut dims = DimRegistry::new("mechanics");
-/// let length = dims.add_base("length", Some("L")).unwrap();
-/// let mass = dims.add_base("mass", Some("M")).unwrap();
+/// let length = dims.add_base("length").unwrap();
+/// let mass = dims.add_base("mass").unwrap();
 /// let mut units = UnitRegistry::new("mks", dims);
 /// units.add_prefix("kilo", "k", 1e3, "si").unwrap();
 ///
@@ -235,9 +235,9 @@ impl UnitRegistry {
     /// use inchworm_units::{BaseDef, UnitRegistry};
     ///
     /// let mut dims = DimRegistry::new("mechanics");
-    /// let length = dims.add_base("length", None).unwrap();
-    /// let mass = dims.add_base("mass", None).unwrap();
-    /// let time = dims.add_base("time", None).unwrap();
+    /// let length = dims.add_base("length").unwrap();
+    /// let mass = dims.add_base("mass").unwrap();
+    /// let time = dims.add_base("time").unwrap();
     /// let force = dims.add_derived_expr("force", "mass * length / time^2").unwrap();
     ///
     /// let mut ureg = UnitRegistry::new("gravitational", dims);

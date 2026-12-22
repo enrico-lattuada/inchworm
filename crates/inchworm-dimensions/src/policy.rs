@@ -39,9 +39,9 @@ pub enum CompatRule {
 /// use inchworm_dimensions::{CompatPolicy, CompatRule, DimRegistry};
 ///
 /// let mut dims = DimRegistry::new("mechanics");
-/// dims.add_base("length", None).unwrap();
-/// dims.add_base("mass", None).unwrap();
-/// dims.add_base("time", None).unwrap();
+/// dims.add_base("length").unwrap();
+/// dims.add_base("mass").unwrap();
+/// dims.add_base("time").unwrap();
 /// dims.add_dimensionless_expr("plane_angle", "length / length").unwrap();
 /// let energy = dims.add_derived_expr("energy", "mass * length^2 / time^2").unwrap();
 /// let torque = dims.add_derived_expr("torque", "energy / plane_angle").unwrap();
@@ -111,9 +111,9 @@ mod tests {
 
     fn test_registry() -> DimRegistry {
         let mut dims = DimRegistry::new("test-reg");
-        dims.add_base("length", None).unwrap();
-        dims.add_base("mass", None).unwrap();
-        dims.add_base("time", None).unwrap();
+        dims.add_base("length").unwrap();
+        dims.add_base("mass").unwrap();
+        dims.add_base("time").unwrap();
         dims.add_dimensionless_expr("plane_angle", "length / length")
             .unwrap();
         dims.add_derived_expr("energy", "mass * length^2 / time^2")

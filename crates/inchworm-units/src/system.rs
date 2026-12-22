@@ -109,10 +109,10 @@ mod tests {
     /// derived units N, J, W, Hz, dyn, erg, ft and lb.
     fn registry() -> UnitRegistry {
         let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mass = dims.add_base("mass", None).unwrap();
-        let time = dims.add_base("time", None).unwrap();
-        let current = dims.add_base("electric_current", None).unwrap();
+        let length = dims.add_base("length").unwrap();
+        let mass = dims.add_base("mass").unwrap();
+        let time = dims.add_base("time").unwrap();
+        let current = dims.add_base("electric_current").unwrap();
         let angle = dims
             .add_dimensionless_expr("plane_angle", "length / length")
             .unwrap();
@@ -218,9 +218,9 @@ mod tests {
         fn keeps_base_units_of_compound_dimensions() {
             // A registry built on force: `newton` is a base unit of `force`.
             let mut dims = DimRegistry::new("test-reg");
-            let length = dims.add_base("length", None).unwrap();
-            dims.add_base("mass", None).unwrap();
-            let time = dims.add_base("time", None).unwrap();
+            let length = dims.add_base("length").unwrap();
+            dims.add_base("mass").unwrap();
+            let time = dims.add_base("time").unwrap();
             let force = dims
                 .add_derived_expr("force", "mass * length / time^2")
                 .unwrap();

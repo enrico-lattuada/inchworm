@@ -164,8 +164,8 @@ fn is_reserved(c: char) -> bool {
     RESERVED_CHARS.contains(&c) || is_superscript(c)
 }
 
-/// Whether `c` can be part of an identifier (a dimension name or symbol) in
-/// dimension expressions.
+/// Whether `c` can be part of an identifier (a dimension name) in dimension
+/// expressions.
 ///
 /// Every character can, except:
 /// - whitespace and control characters;

@@ -36,8 +36,6 @@ pub(crate) struct AtomData {
     pub registry_id: DimRegistryId,
     /// Dimension name (e.g. "plane_angle").
     pub name: Box<str>,
-    /// Dimension symbol (e.g. "L", "Θ").
-    pub symbol: Option<Box<str>>,
     /// Whether this is a base dimension or a derived one (and if derived, its definition).
     pub kind: AtomKind,
 }

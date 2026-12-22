@@ -533,7 +533,7 @@ mod tests {
         fn dims() -> DimRegistry {
             let mut dims = DimRegistry::new("test-reg");
             for name in ["length", "mass", "time", "temperature"] {
-                dims.add_base(name, None).unwrap();
+                dims.add_base(name).unwrap();
             }
             dims
         }

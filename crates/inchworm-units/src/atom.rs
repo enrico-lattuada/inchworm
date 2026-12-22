@@ -147,7 +147,7 @@ mod tests {
 
     fn meter() -> (UnitRegistryId, DeltaUnit) {
         let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
+        let length = dims.add_base("length").unwrap();
         let id = UnitRegistryId::next();
         let meter = make_atom(id, "m", length);
         (id, DeltaUnit::from_atom(&meter))

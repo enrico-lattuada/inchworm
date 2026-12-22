@@ -10,9 +10,9 @@ mod tests {
     #[test]
     fn same_named_atoms_in_different_registries_are_cross_registry() {
         let mut registry1 = DimRegistry::new("test_reg_1");
-        let length1 = registry1.add_base("length", Some("L")).unwrap();
+        let length1 = registry1.add_base("length").unwrap();
         let mut registry2 = DimRegistry::new("test_reg_2");
-        let length2 = registry2.add_base("length", Some("L")).unwrap();
+        let length2 = registry2.add_base("length").unwrap();
         let err = length1.try_mul(&length2).unwrap_err();
         let expected_err = DimensionError::CrossRegistry {
             left: registry1.id(),
@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn alias_of_base_is_irreducible_and_equals_target() {
         let mut registry = DimRegistry::new("test_reg");
-        let length = registry.add_base("length", None).unwrap();
+        let length = registry.add_base("length").unwrap();
         let distance = registry.add_derived("distance", &length).unwrap();
         assert_eq!(distance, length);
         assert_ne!(distance.factors(), length.factors());

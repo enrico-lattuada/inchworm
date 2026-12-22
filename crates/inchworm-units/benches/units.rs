@@ -7,10 +7,10 @@ use inchworm_units::{BaseDef, DerivedDef, PointDef, Unit, UnitRegistry};
 /// Same contents as the crate's `mks_registry` test fixture, built from the public API.
 fn mks() -> UnitRegistry {
     let mut dims = DimRegistry::new("test-reg");
-    let length = dims.add_base("length", None).unwrap();
-    let mass = dims.add_base("mass", None).unwrap();
-    let time = dims.add_base("time", None).unwrap();
-    let temperature = dims.add_base("temperature", None).unwrap();
+    let length = dims.add_base("length").unwrap();
+    let mass = dims.add_base("mass").unwrap();
+    let time = dims.add_base("time").unwrap();
+    let temperature = dims.add_base("temperature").unwrap();
     let plane_angle = dims
         .add_dimensionless_expr("plane_angle", "length / length")
         .unwrap();

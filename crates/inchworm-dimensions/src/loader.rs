@@ -39,13 +39,10 @@ pub(crate) struct RegistryMeta {
     pub version: String,
 }
 
-/// A `[base]` entry.
+/// A `[base]` entry: an empty table, since a base dimension is only its name.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct BaseEntry {
-    #[serde(default)]
-    pub symbol: Option<String>,
-}
+pub(crate) struct BaseEntry {}
 
 /// A `[derived]` entry.
 #[derive(Debug, serde::Deserialize)]
@@ -149,8 +146,8 @@ fn load_entries(registry: &mut DimRegistry, file: DimFile) -> Result<(), Dimensi
             .get(&name)
             .expect("name from topological sort must be a def_entries key")
         {
-            DefEntry::Base(b) => {
-                registry.add_base(&name, b.symbol.as_deref())?;
+            DefEntry::Base(_) => {
+                registry.add_base(&name)?;
             }
             DefEntry::Derived(d) => {
                 registry.add_derived_expr(&name, &d.definition)?;
@@ -196,7 +193,7 @@ mod tests {
             let src = r#"schema = 1
 
             [base]
-            base = { symbol = "B" }
+            base = {}
             "#;
             let err = parse_file(src).unwrap_err();
             assert!(matches!(&err, DimensionError::DefinitionFile(_)));
@@ -228,8 +225,8 @@ mod tests {
             version = "0.0.0"
 
             [base]
-            length = { symbol = "L" }
-            length = { symbol = "M" }
+            length = {}
+            length = {}
             "#;
             assert!(matches!(
                 parse_file(src),
@@ -264,7 +261,7 @@ mod tests {
             version = "0.1.0"
 
             [base]
-            base = { symbol = "B" }
+            base = {}
             "#;
             let registry = load_registry(src).unwrap();
             assert_eq!(
@@ -292,7 +289,7 @@ mod tests {
             version = "0.0.0"
 
             [base]
-            a = { symbol = "A" }
+            a = {}
 
             [derived]
             c = { definition = "b" }
@@ -314,7 +311,7 @@ mod tests {
             version = "0.0.0"
 
             [base]
-            base = { symbol = "B" }
+            base = {}
 
             [dimensionless]
             dimensionless = { definition = "base / base" }
@@ -335,7 +332,7 @@ mod tests {
             version = "0.0.0"
 
             [base]
-            a = { symbol = "A" }
+            a = {}
 
             [derived]
             b = { definition = "a", aliases = ["c"] }
@@ -353,7 +350,7 @@ mod tests {
             version = "0.0.0"
 
             [base]
-            a = { symbol = "A" }
+            a = {}
 
             [dimensionless]
             b = { definition = "a / a", aliases = ["c"] }
@@ -371,7 +368,7 @@ mod tests {
             version = "0.0.0"
 
             [base]
-            base = { symbol = "B" }
+            base = {}
 
             [dimensionless]
             dimensionless = { definition = "base" }
@@ -393,7 +390,7 @@ mod tests {
             version = "0.0.0"
 
             [base]
-            base = { symbol = "B" }
+            base = {}
 
             [dimensionless]
             base = { definition = "base" }
@@ -453,7 +450,7 @@ mod tests {
             version = "0.0.0"
 
             [base]
-            a = { symbol = "A" }
+            a = {}
 
             [dimensionless]
             b = { definition = "a / a", aliases = ["a"] }

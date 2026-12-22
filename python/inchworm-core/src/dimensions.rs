@@ -216,12 +216,10 @@ impl PyDimRegistry {
         self.0.name()
     }
 
-    /// Adds a base dimension, with an optional symbol, and returns it. Fails once a unit registry
-    /// shares this registry.
-    #[pyo3(signature = (name, symbol=None))]
-    fn add_base(&mut self, name: &str, symbol: Option<&str>) -> PyResult<PyDimension> {
+    /// Adds a base dimension and returns it. Fails once a unit registry shares this registry.
+    fn add_base(&mut self, name: &str) -> PyResult<PyDimension> {
         self.registry_mut()?
-            .add_base(name, symbol)
+            .add_base(name)
             .map(PyDimension)
             .map_err(to_py)
     }

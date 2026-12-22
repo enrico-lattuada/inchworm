@@ -8,13 +8,13 @@ version = "1"
 # ---- base dimensions (ISQ) ----
 
 [base]
-length = { symbol = "L" }
-mass = { symbol = "M" }
-time = { symbol = "T" }
-electric_current = { symbol = "I" }
-temperature = { symbol = "Θ" }
-amount_of_substance = { symbol = "N" }
-luminous_intensity = { symbol = "J" }
+length = {}
+mass = {}
+time = {}
+electric_current = {}
+temperature = {}
+amount_of_substance = {}
+luminous_intensity = {}
 # Not an ISQ base quantity: IEC 80000-13 treats information as dimensionless, but a base
 # dimension keeps bits apart from pure numbers without a policy.
 information = {}

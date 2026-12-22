@@ -69,8 +69,8 @@ impl DimensionData {
 /// use inchworm_dimensions::DimRegistry;
 ///
 /// let mut registry = DimRegistry::new("mechanics");
-/// let length = registry.add_base("length", Some("L")).unwrap();
-/// let time = registry.add_base("time", Some("T")).unwrap();
+/// let length = registry.add_base("length").unwrap();
+/// let time = registry.add_base("time").unwrap();
 /// let velocity = registry.add_derived_expr("velocity", "length / time").unwrap();
 ///
 /// // Arithmetic on the base dimensions is canonically equal to the named one.
@@ -180,11 +180,6 @@ impl Dimension {
     /// Returns the dimension name iff [`Self::is_named`] returns `true`.
     pub fn name(&self) -> Option<&str> {
         self.as_named_atom().map(|atom| atom.name.as_ref())
-    }
-
-    /// Returns the dimension symbol iff [`Self::is_named`] returns `true` and a symbol is stored.
-    pub fn symbol(&self) -> Option<&str> {
-        self.as_named_atom().and_then(|atom| atom.symbol.as_deref())
     }
 
     /// Returns `true` iff `self`'s canonical form reduces to a single base
@@ -470,42 +465,30 @@ mod tests {
         use crate::DimRegistry;
 
         #[test]
-        fn base_dimension_with_symbol_reports_name_and_symbol() {
+        fn base_dimension_reports_its_name() {
             let mut registry = DimRegistry::new("test-reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             assert!(length.is_named());
             assert_eq!(length.name(), Some("length"));
-            assert_eq!(length.symbol(), Some("L"));
         }
 
         #[test]
-        fn base_dimension_without_symbol_reports_name_but_no_symbol() {
+        fn derived_dimension_reports_its_name() {
             let mut registry = DimRegistry::new("test-reg");
-            let length = registry.add_base("length", None).unwrap();
-            assert!(length.is_named());
-            assert_eq!(length.name(), Some("length"));
-            assert_eq!(length.symbol(), None);
-        }
-
-        #[test]
-        fn derived_dimension_reports_name_but_no_symbol() {
-            let mut registry = DimRegistry::new("test-reg");
-            registry.add_base("length", Some("L")).unwrap();
+            registry.add_base("length").unwrap();
             let distance = registry.add_derived_expr("distance", "length").unwrap();
             assert!(distance.is_named());
             assert_eq!(distance.name(), Some("distance"));
-            assert_eq!(distance.symbol(), None);
         }
 
         #[test]
         fn unnamed_composite_dimension_is_not_named() {
             let mut registry = DimRegistry::new("test-reg");
-            registry.add_base("length", Some("L")).unwrap();
-            registry.add_base("time", Some("T")).unwrap();
+            registry.add_base("length").unwrap();
+            registry.add_base("time").unwrap();
             let velocity = registry.parse("length / time").unwrap();
             assert!(!velocity.is_named());
             assert!(velocity.name().is_none());
-            assert!(velocity.symbol().is_none());
         }
 
         #[test]
@@ -513,17 +496,15 @@ mod tests {
             let dimensionless = Dimension::dimensionless();
             assert!(!dimensionless.is_named());
             assert!(dimensionless.name().is_none());
-            assert!(dimensionless.symbol().is_none());
         }
 
         #[test]
         fn single_atom_with_non_unit_exponent_is_not_named() {
             let mut registry = DimRegistry::new("test-reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let area = length.try_pow(Exp::int(2)).unwrap();
             assert!(!area.is_named());
             assert!(area.name().is_none());
-            assert!(area.symbol().is_none());
         }
     }
 
@@ -1050,9 +1031,9 @@ mod tests {
 
         fn mechanics() -> DimRegistry {
             let mut dims = DimRegistry::new("test-reg");
-            dims.add_base("length", None).unwrap();
-            dims.add_base("mass", None).unwrap();
-            dims.add_base("time", None).unwrap();
+            dims.add_base("length").unwrap();
+            dims.add_base("mass").unwrap();
+            dims.add_base("time").unwrap();
             dims.add_dimensionless_expr("plane_angle", "length / length")
                 .unwrap();
             dims.add_derived_expr("torque", "mass * length^2 / time^2 / plane_angle")
@@ -1099,8 +1080,8 @@ mod tests {
         #[test]
         fn displays_named_dimension() {
             let mut registry = DimRegistry::new("test-reg");
-            registry.add_base("length", Some("L")).unwrap();
-            registry.add_base("time", Some("T")).unwrap();
+            registry.add_base("length").unwrap();
+            registry.add_base("time").unwrap();
             let velocity = registry
                 .add_derived_expr("velocity", "length/time")
                 .unwrap();
@@ -1110,8 +1091,8 @@ mod tests {
         #[test]
         fn displays_composite_dimension() {
             let mut registry = DimRegistry::new("test-reg");
-            registry.add_base("length", Some("L")).unwrap();
-            registry.add_base("time", Some("T")).unwrap();
+            registry.add_base("length").unwrap();
+            registry.add_base("time").unwrap();
             assert_eq!(
                 registry.parse("length/time").unwrap().to_string(),
                 "length·time^-1"

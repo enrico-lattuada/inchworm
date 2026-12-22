@@ -80,7 +80,7 @@ mod tests {
 
     fn temp_units() -> TempUnits {
         let mut dims = DimRegistry::new("test-reg");
-        let temperature = dims.add_base("temperature", None).unwrap();
+        let temperature = dims.add_base("temperature").unwrap();
         let ureg_id = UnitRegistryId::next();
         let kelvin_atom = make_atom(ureg_id, "K", temperature);
         let kelvin = DeltaUnit::from_atom(&kelvin_atom);

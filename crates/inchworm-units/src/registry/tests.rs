@@ -7,7 +7,7 @@ use crate::{BaseDef, DerivedDef, PointDef};
 /// An empty registry `test-ureg`, on dimensions `test-reg` with the base dimension `length`.
 fn length_registry() -> (UnitRegistry, Dimension) {
     let mut dims = DimRegistry::new("test-reg");
-    let length = dims.add_base("length", None).unwrap();
+    let length = dims.add_base("length").unwrap();
     let ureg = UnitRegistry::new("test-ureg", dims);
     (ureg, length)
 }
@@ -90,9 +90,9 @@ mod add_prefix {
 /// whose base unit would add the axis `mass`.
 fn force_registry() -> (UnitRegistry, Dimension) {
     let mut dims = DimRegistry::new("test-reg");
-    let length = dims.add_base("length", None).unwrap();
-    dims.add_base("mass", None).unwrap();
-    let time = dims.add_base("time", None).unwrap();
+    let length = dims.add_base("length").unwrap();
+    dims.add_base("mass").unwrap();
+    let time = dims.add_base("time").unwrap();
     let force = dims
         .add_derived_expr("force", "mass * length / time^2")
         .unwrap();
@@ -153,7 +153,7 @@ mod add_base {
         let dims_id = dims.id();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         let mut another_dims = DimRegistry::new("test-reg-2");
-        let another_length = another_dims.add_base("length", None).unwrap();
+        let another_length = another_dims.add_base("length").unwrap();
         let result = ureg.add_base(BaseDef::new("meter", "m", &another_length));
         let expected = UnitError::Dimension(DimensionError::CrossRegistry {
             left: dims_id,
@@ -165,8 +165,8 @@ mod add_base {
     #[test]
     fn rejects_reducible_dimension() {
         let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let time = dims.add_base("time", None).unwrap();
+        let length = dims.add_base("length").unwrap();
+        let time = dims.add_base("time").unwrap();
         let velocity = length.try_div(&time).unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         let result = ureg.add_base(BaseDef::new("miles_per_hour", "mph", &velocity));
@@ -194,7 +194,7 @@ mod add_base {
     /// `submultiple`), and `gram` registered as `kilogram` taking `families`.
     fn gram_registry(families: &[&str]) -> Result<UnitRegistry, UnitError> {
         let mut dims = DimRegistry::new("test-reg");
-        let mass = dims.add_base("mass", None).unwrap();
+        let mass = dims.add_base("mass").unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         ureg.add_prefix("kilo", "k", 1e3, "multiple").unwrap();
         ureg.add_prefix("milli", "m", 1e-3, "submultiple").unwrap();
@@ -258,7 +258,7 @@ mod add_prefixed_base {
     #[test]
     fn registers_base_and_stem() {
         let mut dims = DimRegistry::new("test-reg");
-        let mass = dims.add_base("mass", None).unwrap();
+        let mass = dims.add_base("mass").unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
         let kg = ureg
@@ -331,7 +331,7 @@ mod add_prefixed_base {
     #[test]
     fn failed_add_leaves_registry_unchanged() {
         let mut dims = DimRegistry::new("test-reg");
-        let mass = dims.add_base("mass", None).unwrap();
+        let mass = dims.add_base("mass").unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
         let g = ureg
@@ -534,8 +534,8 @@ mod aliases {
     /// and `angstrom`/`Ang` (alias U+212B, the angstrom sign).
     fn alias_registry() -> UnitRegistry {
         let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mass = dims.add_base("mass", None).unwrap();
+        let length = dims.add_base("length").unwrap();
+        let mass = dims.add_base("mass").unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
         let m = ureg
@@ -652,7 +652,7 @@ mod aliases {
     #[test]
     fn rejects_stem_alias_naming_the_prefixed_base() {
         let mut dims = DimRegistry::new("test-reg");
-        let mass = dims.add_base("mass", None).unwrap();
+        let mass = dims.add_base("mass").unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
         for alias in ["kilogram", "kg"] {
@@ -673,7 +673,7 @@ mod get {
     #[test]
     fn display_keeps_symbol_as_written() {
         let mut dims = DimRegistry::new("test-reg");
-        let resistance = dims.add_base("resistance", None).unwrap();
+        let resistance = dims.add_base("resistance").unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         ureg.add_base(BaseDef::new("ohm", "\u{2126}", &resistance))
             .unwrap();
@@ -703,9 +703,9 @@ mod systems {
     /// derived units `N`, `dyn` and `ft`.
     fn registry() -> UnitRegistry {
         let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let mass = dims.add_base("mass", None).unwrap();
-        let time = dims.add_base("time", None).unwrap();
+        let length = dims.add_base("length").unwrap();
+        let mass = dims.add_base("mass").unwrap();
+        let time = dims.add_base("time").unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         ureg.add_prefix("kilo", "k", 1e3, "si").unwrap();
         ureg.add_prefix("centi", "c", 1e-2, "si").unwrap();
@@ -804,7 +804,7 @@ mod shared_dims {
     #[test]
     fn shares_a_dimension_registry_given_as_an_arc() {
         let mut dims = DimRegistry::new("test-reg");
-        dims.add_base("length", None).unwrap();
+        dims.add_base("length").unwrap();
         let dims = Arc::new(dims);
         let mut ureg = UnitRegistry::new("test-ureg", Arc::clone(&dims));
         assert!(Arc::ptr_eq(&dims, ureg.shared_dims()));
@@ -878,8 +878,8 @@ mod resolve {
     #[test]
     fn exact_name_wins_over_prefix_split() {
         let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let time = dims.add_base("time", None).unwrap();
+        let length = dims.add_base("length").unwrap();
+        let time = dims.add_base("time").unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         ureg.add_prefix("milli", "m", 1e-3, "si").unwrap();
         let min = ureg
@@ -893,8 +893,8 @@ mod resolve {
     #[test]
     fn longest_prefix_wins() {
         let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let time = dims.add_base("time", None).unwrap();
+        let length = dims.add_base("length").unwrap();
+        let time = dims.add_base("time").unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         ureg.add_prefix("deci", "d", 0.1, "si").unwrap();
         ureg.add_prefix("deca", "da", 10.0, "si").unwrap();
@@ -908,8 +908,8 @@ mod resolve {
     #[test]
     fn prefers_a_valid_split_over_a_non_prefixable_one() {
         let mut dims = DimRegistry::new("test-reg");
-        let length = dims.add_base("length", None).unwrap();
-        let time = dims.add_base("time", None).unwrap();
+        let length = dims.add_base("length").unwrap();
+        let time = dims.add_base("time").unwrap();
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         ureg.add_prefix("deci", "d", 0.1, "si").unwrap();
         ureg.add_prefix("deca", "da", 10.0, "si").unwrap();
@@ -1197,7 +1197,7 @@ mod from_toml_file {
     /// A dimension registry with `length`.
     fn dims() -> DimRegistry {
         let mut dims = DimRegistry::new("test-reg");
-        dims.add_base("length", None).unwrap();
+        dims.add_base("length").unwrap();
         dims
     }
 
@@ -1277,7 +1277,7 @@ mod properties {
         fn registered_symbol_round_trips(symbol in symbol(), e in exponent()) {
             prop_assume!(is_valid_ident(&symbol));
             let mut dims = DimRegistry::new("test-reg");
-            let dimension = dims.add_base("dimension", None).unwrap();
+            let dimension = dims.add_base("dimension").unwrap();
             let mut ureg = UnitRegistry::new("test-ureg", dims);
             let unit = ureg.add_base(BaseDef::new("unit", &symbol, &dimension)).unwrap();
             prop_assert_eq!(ureg.parse(&symbol).unwrap(), Unit::Delta(unit.clone()));

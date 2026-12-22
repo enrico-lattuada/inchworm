@@ -435,10 +435,10 @@ pub(crate) fn errors_match(actual: &UnitError, expected: &UnitError) -> bool {
 /// Built only through the public `add_*` methods, so it also exercises them.
 pub(crate) fn mks_registry() -> UnitRegistry {
     let mut dims = DimRegistry::new("test-reg");
-    let length = dims.add_base("length", None).unwrap();
-    let mass = dims.add_base("mass", None).unwrap();
-    let time = dims.add_base("time", None).unwrap();
-    let temperature = dims.add_base("temperature", None).unwrap();
+    let length = dims.add_base("length").unwrap();
+    let mass = dims.add_base("mass").unwrap();
+    let time = dims.add_base("time").unwrap();
+    let temperature = dims.add_base("temperature").unwrap();
     let plane_angle = dims
         .add_dimensionless_expr("plane_angle", "length / length")
         .unwrap();

@@ -199,8 +199,8 @@ mod tests {
         #[test]
         fn returns_no_groups_for_full_rank_variables() {
             let mut registry = DimRegistry::new("test-reg");
-            registry.add_base("length", Some("L")).unwrap();
-            registry.add_base("time", Some("T")).unwrap();
+            registry.add_base("length").unwrap();
+            registry.add_base("time").unwrap();
             let variables = [
                 PiVariable {
                     name: "T".into(),
@@ -222,9 +222,9 @@ mod tests {
         #[test]
         fn computes_reynolds_number_group() {
             let mut registry = DimRegistry::new("test-reg");
-            registry.add_base("length", Some("L")).unwrap();
-            registry.add_base("time", Some("T")).unwrap();
-            registry.add_base("mass", Some("M")).unwrap();
+            registry.add_base("length").unwrap();
+            registry.add_base("time").unwrap();
+            registry.add_base("mass").unwrap();
             let variables = [
                 PiVariable {
                     name: "ρ".into(),
@@ -256,8 +256,8 @@ mod tests {
         #[test]
         fn computes_multiple_pi_groups() {
             let mut registry = DimRegistry::new("test-reg");
-            registry.add_base("length", Some("L")).unwrap();
-            registry.add_base("time", Some("T")).unwrap();
+            registry.add_base("length").unwrap();
+            registry.add_base("time").unwrap();
             let variables = [
                 PiVariable {
                     name: "D".into(),
@@ -299,9 +299,9 @@ mod tests {
         #[test]
         fn propagates_cross_registry_error() {
             let mut registry1 = DimRegistry::new("test-reg1");
-            registry1.add_base("length", Some("L")).unwrap();
+            registry1.add_base("length").unwrap();
             let mut registry2 = DimRegistry::new("test-reg2");
-            registry2.add_base("time", Some("T")).unwrap();
+            registry2.add_base("time").unwrap();
             let variables = [
                 PiVariable {
                     name: "time".into(),

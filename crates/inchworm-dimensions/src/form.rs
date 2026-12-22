@@ -31,7 +31,7 @@ const MAX_INLINE_FACTORS: usize = 4;
 /// use inchworm_dimensions::{DimRegistry, Exp};
 ///
 /// let mut registry = DimRegistry::new("mechanics");
-/// let length = registry.add_base("length", Some("L")).unwrap();
+/// let length = registry.add_base("length").unwrap();
 ///
 /// assert!(!length.factors().is_empty());
 /// assert_eq!(length.factors().to_string(), "length");
@@ -513,7 +513,6 @@ mod tests {
                 id: DimId::raw(0),
                 registry_id: DimRegistryId::raw(0),
                 name: "length".into(),
-                symbol: None,
                 kind: AtomKind::Base,
             };
             let form = Form::single(&Arc::new(atom_data), exp);
@@ -527,7 +526,6 @@ mod tests {
                 id: DimId::raw(0),
                 registry_id: DimRegistryId::raw(0),
                 name: "length".into(),
-                symbol: None,
                 kind: AtomKind::Base,
             };
             let form = Form::single(&Arc::new(atom_data), exp);
@@ -541,7 +539,6 @@ mod tests {
                 id: DimId::raw(0),
                 registry_id: DimRegistryId::raw(0),
                 name: "length".into(),
-                symbol: None,
                 kind: AtomKind::Base,
             };
             let form = Form::single(&Arc::new(atom_data), exp);
@@ -555,7 +552,6 @@ mod tests {
                 id: DimId::raw(0),
                 registry_id: DimRegistryId::raw(0),
                 name: "length".into(),
-                symbol: None,
                 kind: AtomKind::Base,
             };
             let form = Form::single(&Arc::new(atom_data), exp);

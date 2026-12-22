@@ -16,8 +16,8 @@ mod tests {
             version = "0.1.0"
 
             [base]
-            length = { symbol = "L" }
-            time = { symbol = "T" }
+            length = {}
+            time = {}
 
             [derived]
             velocity = { definition = "length / time" }

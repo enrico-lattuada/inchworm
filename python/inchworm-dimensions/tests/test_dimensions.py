@@ -18,9 +18,9 @@ from inchworm_dimensions import (
 def mechanics() -> DimensionRegistry:
     """A registry with length, mass and time, and the derived velocity and force."""
     registry = DimensionRegistry("mechanics")
-    registry.add_base("length", "L")
-    registry.add_base("mass", "M")
-    registry.add_base("time", "T")
+    registry.add_base("length")
+    registry.add_base("mass")
+    registry.add_base("time")
     registry.add_derived("velocity", "length / time")
     registry.add_derived("force", "mass * length / time^2")
     return registry
@@ -139,8 +139,8 @@ name = "mechanics"
 version = "1"
 
 [base]
-length = { symbol = "L" }
-time = { symbol = "T" }
+length = {}
+time = {}
 
 [derived]
 velocity = { definition = "length / time" }

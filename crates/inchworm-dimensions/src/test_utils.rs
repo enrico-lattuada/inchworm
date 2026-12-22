@@ -17,7 +17,6 @@ pub(crate) fn make_form_entry_in_registry(
         id: DimId::raw(id),
         registry_id: DimRegistryId::raw(registry_id),
         name: "foo".into(),
-        symbol: None,
         kind: AtomKind::Base,
     };
     (Arc::new(atom_data), exp)
@@ -142,7 +141,7 @@ const NAMES: &[&str] = &[
 pub(crate) fn property_registry() -> DimRegistry {
     let mut reg = DimRegistry::new("test-reg");
     for name in ["length", "mass", "time", "temperature"] {
-        reg.add_base(name, None).unwrap();
+        reg.add_base(name).unwrap();
     }
     reg.add_dimensionless_expr("plane_angle", "length / length")
         .unwrap();

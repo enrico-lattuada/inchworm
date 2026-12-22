@@ -32,8 +32,8 @@ pub(crate) const DEFAULT_REGISTRY_VERSION: &str = "0";
 /// use inchworm_dimensions::DimRegistry;
 ///
 /// let mut registry = DimRegistry::new("mechanics");
-/// registry.add_base("length", Some("L")).unwrap();
-/// registry.add_base("time", Some("T")).unwrap();
+/// registry.add_base("length").unwrap();
+/// registry.add_base("time").unwrap();
 /// let velocity = registry.add_derived_expr("velocity", "length / time").unwrap();
 ///
 /// // `get` and `parse` agree for anything already registered.
@@ -96,11 +96,7 @@ impl DimRegistry {
     ///
     /// Returns [`DimensionError::InvalidName`] if `name` is not a valid dimension identifier.
     /// Returns [`DimensionError::DuplicateName`] if `name` is already present in the registry.
-    pub fn add_base(
-        &mut self,
-        name: &str,
-        symbol: Option<&str>,
-    ) -> Result<Dimension, DimensionError> {
+    pub fn add_base(&mut self, name: &str) -> Result<Dimension, DimensionError> {
         if !is_valid_ident(name) {
             return Err(DimensionError::InvalidName { name: name.into() });
         }
@@ -115,7 +111,6 @@ impl DimRegistry {
             id: DimId::next(),
             registry_id: self.id(),
             name: name.into(),
-            symbol: symbol.map(Into::into),
             kind: AtomKind::Base,
         };
         let atom = DimAtom::new(data);
@@ -159,7 +154,6 @@ impl DimRegistry {
             id: DimId::next(),
             registry_id: self.id(),
             name: name.into(),
-            symbol: None,
             kind: AtomKind::Derived {
                 definition: definition.clone(),
                 dimensionless_kind: definition.is_dimensionless(),
@@ -410,7 +404,7 @@ mod tests {
         #[test]
         fn dimension_has_matching_factors_signature_canonical() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             assert_eq!(length.factors().entries().len(), 1);
             let (_, exp) = length.factors().entries().first().unwrap().to_owned();
             assert_eq!(exp, Exp::ONE);
@@ -419,19 +413,10 @@ mod tests {
         }
 
         #[test]
-        fn accepts_non_ascii_symbol() {
-            assert!(
-                DimRegistry::new("test-reg")
-                    .add_base("temperature", Some("Θ"))
-                    .is_ok()
-            );
-        }
-
-        #[test]
         fn rejects_duplicate_name() {
             let mut registry = DimRegistry::new("test_reg");
-            registry.add_base("length", Some("L")).unwrap();
-            let err = registry.add_base("length", Some("l")).unwrap_err();
+            registry.add_base("length").unwrap();
+            let err = registry.add_base("length").unwrap_err();
             let expected_err = DimensionError::DuplicateName {
                 name: String::from("length"),
                 registry: registry.name().into(),
@@ -442,8 +427,8 @@ mod tests {
         #[test]
         fn distinct_names_are_incompatible() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
-            let time = registry.add_base("time", Some("T")).unwrap();
+            let length = registry.add_base("length").unwrap();
+            let time = registry.add_base("time").unwrap();
             assert_ne!(length, time);
             assert!(matches!(
                 length.compatibility(&time),
@@ -454,7 +439,7 @@ mod tests {
         #[test]
         fn rejects_invalid_name() {
             let mut registry = DimRegistry::new("test_reg");
-            let err = registry.add_base("plane angle", None).unwrap_err();
+            let err = registry.add_base("plane angle").unwrap_err();
             let expected_err = DimensionError::InvalidName {
                 name: "plane angle".into(),
             };
@@ -469,7 +454,7 @@ mod tests {
         #[test]
         fn dimensionless_kind_keeps_itself_in_canonical() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let definition = length.try_div(&length).unwrap();
             let strain = registry.add_derived("strain", &definition).unwrap();
             assert!(strain.has_dimensionless_signature());
@@ -479,8 +464,8 @@ mod tests {
         #[test]
         fn non_dimensionless_kind_expands_canonical_to_definition() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
-            let time = registry.add_base("time", Some("T")).unwrap();
+            let length = registry.add_base("length").unwrap();
+            let time = registry.add_base("time").unwrap();
             let definition = length.try_div(&time).unwrap();
             let velocity = registry.add_derived("velocity", &definition).unwrap();
             assert!(!velocity.is_dimensionless());
@@ -496,8 +481,8 @@ mod tests {
         #[test]
         fn rejects_duplicate_name() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
-            let time = registry.add_base("time", Some("T")).unwrap();
+            let length = registry.add_base("length").unwrap();
+            let time = registry.add_base("time").unwrap();
             let definition = length.try_div(&time).unwrap();
             registry.add_derived("velocity", &definition).unwrap();
             let err = registry
@@ -513,7 +498,7 @@ mod tests {
         #[test]
         fn rejects_definition_from_different_registry() {
             let mut registry1 = DimRegistry::new("test_reg_1");
-            let length = registry1.add_base("length", Some("L")).unwrap();
+            let length = registry1.add_base("length").unwrap();
             let mut registry2 = DimRegistry::new("test_reg_2");
             let err = registry2.add_derived("length", &length).unwrap_err();
             let expected_err = DimensionError::CrossRegistry {
@@ -542,7 +527,7 @@ mod tests {
         #[test]
         fn rejects_invalid_name() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", None).unwrap();
+            let length = registry.add_base("length").unwrap();
             let definition = &length.try_mul(&length).unwrap();
             let err = registry
                 .add_derived("length squared", definition)
@@ -560,8 +545,8 @@ mod tests {
         #[test]
         fn adds_dimension_from_expression() {
             let mut registry = DimRegistry::new("test-reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
-            let time = registry.add_base("time", Some("T")).unwrap();
+            let length = registry.add_base("length").unwrap();
+            let time = registry.add_base("time").unwrap();
             let velocity = registry
                 .add_derived_expr("velocity", "length / time")
                 .unwrap();
@@ -583,7 +568,7 @@ mod tests {
         #[test]
         fn propagates_duplicate_name_error() {
             let mut registry = DimRegistry::new("test-reg");
-            registry.add_base("length", Some("L")).unwrap();
+            registry.add_base("length").unwrap();
             let err = registry.add_derived_expr("length", "1").unwrap_err();
             let expected_err = DimensionError::DuplicateName {
                 name: "length".into(),
@@ -595,7 +580,7 @@ mod tests {
         #[test]
         fn propagates_invalid_name_error() {
             let mut registry = DimRegistry::new("test-reg");
-            registry.add_base("length", Some("L")).unwrap();
+            registry.add_base("length").unwrap();
             let err = registry
                 .add_derived_expr("length squared", "length^2")
                 .unwrap_err();
@@ -612,7 +597,7 @@ mod tests {
         #[test]
         fn allows_dimensionless_definition() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let definition = length.try_div(&length).unwrap();
             let plane_angle = registry
                 .add_dimensionless("plane_angle", &definition)
@@ -624,7 +609,7 @@ mod tests {
         #[test]
         fn rejects_non_dimensionless_signature_definition() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let err = registry.add_dimensionless("distance", &length).unwrap_err();
             let expected_err = DimensionError::NotDimensionless {
                 name: "distance".into(),
@@ -652,7 +637,7 @@ mod tests {
         #[test]
         fn add_dimensionless_dimension_from_expr() {
             let mut registry = DimRegistry::new("test_reg");
-            registry.add_base("length", Some("L")).unwrap();
+            registry.add_base("length").unwrap();
             let plane_angle = registry
                 .add_dimensionless_expr("plane_angle", "length / length")
                 .unwrap();
@@ -663,7 +648,7 @@ mod tests {
         #[test]
         fn propagates_not_dimensionless_error() {
             let mut registry = DimRegistry::new("test_reg");
-            registry.add_base("length", Some("L")).unwrap();
+            registry.add_base("length").unwrap();
             let err = registry
                 .add_dimensionless_expr("distance", "length")
                 .unwrap_err();
@@ -707,7 +692,7 @@ mod tests {
         #[test]
         fn aliasing_an_alias_resolves_to_the_original_canonical_name() {
             let mut registry = DimRegistry::new("test_reg");
-            let a = registry.add_base("a", Some("A")).unwrap();
+            let a = registry.add_base("a").unwrap();
             registry.add_alias("b", "a").unwrap();
             registry.add_alias("c", "b").unwrap();
             assert_exactly_eq(&registry.get("c").unwrap(), &a);
@@ -718,8 +703,8 @@ mod tests {
         #[test]
         fn rejects_alias_that_shadows_existing_canonical_name() {
             let mut registry = DimRegistry::new("test_reg");
-            registry.add_base("a", Some("A")).unwrap();
-            registry.add_base("b", Some("B")).unwrap();
+            registry.add_base("a").unwrap();
+            registry.add_base("b").unwrap();
             let err = registry.add_alias("a", "b").unwrap_err();
             let expected_err = DimensionError::DuplicateName {
                 name: "a".into(),
@@ -731,8 +716,8 @@ mod tests {
         #[test]
         fn rejects_alias_that_shadows_existing_alias() {
             let mut registry = DimRegistry::new("test_reg");
-            registry.add_base("a", Some("A")).unwrap();
-            registry.add_base("b", Some("B")).unwrap();
+            registry.add_base("a").unwrap();
+            registry.add_base("b").unwrap();
             registry.add_alias("c", "a").unwrap();
             let err = registry.add_alias("c", "b").unwrap_err();
             let expected_err = DimensionError::DuplicateName {
@@ -776,14 +761,14 @@ mod tests {
         #[test]
         fn matches_what_add_base_returned() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             assert_eq!(registry.get("length").unwrap(), length);
         }
 
         #[test]
         fn resolves_alias_to_same_dimension_as_canonical_name() {
             let mut registry = DimRegistry::new("test_reg");
-            let a = registry.add_base("a", Some("A")).unwrap();
+            let a = registry.add_base("a").unwrap();
             registry.add_alias("b", "a").unwrap();
             assert_exactly_eq(&registry.get("b").unwrap(), &a);
         }
@@ -795,14 +780,14 @@ mod tests {
         #[test]
         fn returns_none_for_unregistered_name() {
             let mut registry = DimRegistry::new("test_reg");
-            let _ = registry.add_base("length", Some("L"));
+            let _ = registry.add_base("length");
             assert!(registry.remove("time").unwrap().is_none());
         }
 
         #[test]
         fn removes_registered_name_and_returns_its_dimension() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let removed = registry.remove("length").unwrap().unwrap();
             assert_exactly_eq(&length, &removed);
             assert!(registry.get("length").is_none());
@@ -811,7 +796,7 @@ mod tests {
         #[test]
         fn unblocked_by_external_dimension_handle() {
             let mut registry = DimRegistry::new("test_reg");
-            let _length = registry.add_base("length", Some("L")).unwrap();
+            let _length = registry.add_base("length").unwrap();
             let removed = registry.remove("length");
             assert!(removed.is_ok());
             assert!(registry.get("length").is_none());
@@ -820,8 +805,8 @@ mod tests {
         #[test]
         fn blocked_by_direct_dependent() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
-            let time = registry.add_base("time", Some("T")).unwrap();
+            let length = registry.add_base("length").unwrap();
+            let time = registry.add_base("time").unwrap();
             let definition = length.try_div(&time).unwrap();
             let _velocity = registry.add_derived("velocity", &definition).unwrap();
             let err = registry.remove("length").unwrap_err();
@@ -836,8 +821,8 @@ mod tests {
         #[test]
         fn blocked_by_transitive_canonical_dependent() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
-            let time = registry.add_base("time", Some("T")).unwrap();
+            let length = registry.add_base("length").unwrap();
+            let time = registry.add_base("time").unwrap();
             let velocity_definition = length.try_div(&time).unwrap();
             let velocity = registry
                 .add_derived("velocity", &velocity_definition)
@@ -858,7 +843,7 @@ mod tests {
         #[test]
         fn removing_canonical_name_cascades_removal_of_its_aliases() {
             let mut registry = DimRegistry::new("test_reg");
-            registry.add_base("a", Some("A")).unwrap();
+            registry.add_base("a").unwrap();
             registry.add_alias("b", "a").unwrap();
             registry.add_alias("c", "a").unwrap();
             assert!(registry.get("b").is_some() && registry.get("c").is_some());
@@ -869,7 +854,7 @@ mod tests {
         #[test]
         fn removing_alias_leaves_canonical_and_other_aliases_untouched() {
             let mut registry = DimRegistry::new("test_reg");
-            registry.add_base("a", Some("A")).unwrap();
+            registry.add_base("a").unwrap();
             registry.add_alias("b", "a").unwrap();
             registry.add_alias("c", "a").unwrap();
             registry.remove("b").unwrap();
@@ -886,7 +871,7 @@ mod tests {
         #[test]
         fn parses_simple_identifier() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let parsed = registry.parse("length").unwrap();
             assert_eq!(length, parsed);
         }
@@ -894,8 +879,8 @@ mod tests {
         #[test]
         fn parses_multiplication_with_star() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
-            let time = registry.add_base("time", Some("T")).unwrap();
+            let length = registry.add_base("length").unwrap();
+            let time = registry.add_base("time").unwrap();
             let parsed = registry.parse("length * time").unwrap();
             assert_eq!(length * time, parsed);
         }
@@ -903,8 +888,8 @@ mod tests {
         #[test]
         fn parses_multiplication_with_cdot() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
-            let time = registry.add_base("time", Some("T")).unwrap();
+            let length = registry.add_base("length").unwrap();
+            let time = registry.add_base("time").unwrap();
             let parsed = registry.parse("length · time").unwrap();
             assert_eq!(length * time, parsed);
         }
@@ -912,8 +897,8 @@ mod tests {
         #[test]
         fn parses_division() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
-            let time = registry.add_base("time", Some("T")).unwrap();
+            let length = registry.add_base("length").unwrap();
+            let time = registry.add_base("time").unwrap();
             let parsed = registry.parse("length / time").unwrap();
             assert_eq!(length / time, parsed);
         }
@@ -921,7 +906,7 @@ mod tests {
         #[test]
         fn parses_fractional_exponents() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let parsed = registry.parse("length ^ (1/2)").unwrap();
             assert_eq!(length.try_pow(Exp::new(1, 2).unwrap()).unwrap(), parsed);
         }
@@ -929,7 +914,7 @@ mod tests {
         #[test]
         fn parses_negative_fractional_exponents() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let parsed = registry.parse("length ^ (-1/2)").unwrap();
             assert_eq!(length.try_pow(Exp::new(-1, 2).unwrap()).unwrap(), parsed);
         }
@@ -937,7 +922,7 @@ mod tests {
         #[test]
         fn parses_outer_negative_fractional_exponents() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let parsed = registry.parse("length ^ -(1/2)").unwrap();
             assert_eq!(length.try_pow(Exp::new(-1, 2).unwrap()).unwrap(), parsed);
         }
@@ -945,7 +930,7 @@ mod tests {
         #[test]
         fn parses_double_negative_fractional_exponents() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let parsed = registry.parse("length ^ -(-1/2)").unwrap();
             assert_eq!(length.try_pow(Exp::new(1, 2).unwrap()).unwrap(), parsed);
         }
@@ -953,7 +938,7 @@ mod tests {
         #[test]
         fn parses_int_exponents() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let parsed = registry.parse("length ^ 3").unwrap();
             assert_eq!(length.try_pow(Exp::int(3)).unwrap(), parsed);
         }
@@ -961,7 +946,7 @@ mod tests {
         #[test]
         fn parses_parenthesized_int_exponents() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let parsed = registry.parse("length ^ (3)").unwrap();
             assert_eq!(length.try_pow(Exp::int(3)).unwrap(), parsed);
         }
@@ -969,8 +954,8 @@ mod tests {
         #[test]
         fn parses_parenthesized_expressions() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
-            let time = registry.add_base("time", Some("T")).unwrap();
+            let length = registry.add_base("length").unwrap();
+            let time = registry.add_base("time").unwrap();
             let parsed = registry.parse("(length / time) ^ 2").unwrap();
             assert_eq!(
                 length.try_div(&time).unwrap().try_pow(Exp::int(2)).unwrap(),
@@ -981,8 +966,8 @@ mod tests {
         #[test]
         fn parses_parenthesized_expressions_ops() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
-            let _time = registry.add_base("time", Some("T")).unwrap();
+            let length = registry.add_base("length").unwrap();
+            let _time = registry.add_base("time").unwrap();
             let parsed = registry.parse("(length / time) * (time)").unwrap();
             assert_eq!(length, parsed);
         }
@@ -997,7 +982,7 @@ mod tests {
         #[test]
         fn parses_bare_integer_exponent_followed_by_division() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
+            let length = registry.add_base("length").unwrap();
             let parsed = registry.parse("length^2 / length^2").unwrap();
             let length_squared = length.try_pow(Exp::int(2)).unwrap();
             assert_eq!(&length_squared / &length_squared, parsed);
@@ -1006,7 +991,7 @@ mod tests {
         #[test]
         fn rejects_unknown_dimension() {
             let mut registry = DimRegistry::new("test_reg");
-            let _length = registry.add_base("length", Some("L")).unwrap();
+            let _length = registry.add_base("length").unwrap();
             let err = registry.parse("time").unwrap_err();
             let expected_err = DimensionError::UnknownDimension {
                 name: "time".into(),
@@ -1018,8 +1003,8 @@ mod tests {
         #[test]
         fn rejects_trailing_garbage() {
             let mut registry = DimRegistry::new("test_reg");
-            let _length = registry.add_base("length", Some("L")).unwrap();
-            let _time = registry.add_base("time", Some("T")).unwrap();
+            let _length = registry.add_base("length").unwrap();
+            let _time = registry.add_base("time").unwrap();
             let err = registry.parse("length time").unwrap_err();
             let expected_err = DimensionError::Parse {
                 src: "".into(),
@@ -1032,7 +1017,7 @@ mod tests {
         #[test]
         fn rejects_unmatched_parenthesis() {
             let mut registry = DimRegistry::new("test_reg");
-            let _length = registry.add_base("length", Some("L")).unwrap();
+            let _length = registry.add_base("length").unwrap();
             let err = registry.parse("(length").unwrap_err();
             let expected_err = DimensionError::Parse {
                 src: "".into(),
@@ -1045,7 +1030,7 @@ mod tests {
         #[test]
         fn rejects_invalid_exponent_fraction() {
             let mut registry = DimRegistry::new("test_reg");
-            let _length = registry.add_base("length", Some("L")).unwrap();
+            let _length = registry.add_base("length").unwrap();
             let err = registry.parse("length ^ (1/)").unwrap_err();
             let expected_err = DimensionError::Parse {
                 src: "".into(),
@@ -1058,7 +1043,7 @@ mod tests {
         #[test]
         fn rejects_bare_fractional_exponent() {
             let mut registry = DimRegistry::new("test_reg");
-            registry.add_base("length", Some("L")).unwrap();
+            registry.add_base("length").unwrap();
             let err = registry.parse("length ^ 1/2").unwrap_err();
             let expected_err = DimensionError::Parse {
                 src: "".into(),
@@ -1071,7 +1056,7 @@ mod tests {
         #[test]
         fn rejects_bare_negative_fractional_exponent() {
             let mut registry = DimRegistry::new("test_reg");
-            registry.add_base("length", Some("L")).unwrap();
+            registry.add_base("length").unwrap();
             let err = registry.parse("length ^ -1/2").unwrap_err();
             let expected_err = DimensionError::Parse {
                 src: "".into(),
@@ -1108,8 +1093,8 @@ mod tests {
         #[test]
         fn rejects_invalid_pow() {
             let mut registry = DimRegistry::new("test_reg");
-            let _length = registry.add_base("length", Some("L")).unwrap();
-            let _time = registry.add_base("time", Some("T")).unwrap();
+            let _length = registry.add_base("length").unwrap();
+            let _time = registry.add_base("time").unwrap();
             let err = registry.parse("length ^ time").unwrap_err();
             let expected_err = DimensionError::Parse {
                 src: "".into(),
@@ -1122,7 +1107,7 @@ mod tests {
         #[test]
         fn rejects_unsupported_character() {
             let mut registry = DimRegistry::new("test_reg");
-            let _length = registry.add_base("length", Some("L")).unwrap();
+            let _length = registry.add_base("length").unwrap();
             let err = registry.parse("length @").unwrap_err();
             let expected_err = DimensionError::Parse {
                 src: "".into(),
@@ -1135,7 +1120,7 @@ mod tests {
         #[test]
         fn rejects_double_minus_in_exponent() {
             let mut registry = DimRegistry::new("test_reg");
-            let _length = registry.add_base("length", Some("L")).unwrap();
+            let _length = registry.add_base("length").unwrap();
             let err = registry.parse("length^--2").unwrap_err();
             let expected_err = DimensionError::Parse {
                 src: "".into(),
@@ -1159,7 +1144,7 @@ mod tests {
             version = "0.1.0"
 
             [base]
-            base = { symbol = "B" }
+            base = {}
             "#;
             let registry = DimRegistry::from_toml_str(src).unwrap();
             assert_eq!(registry.name(), "test-registry");
@@ -1200,7 +1185,7 @@ mod tests {
                 version = "0.1.0"
 
                 [base]
-                base = { symbol = "B" }
+                base = {}
                 "#,
             )
             .unwrap();
@@ -1241,9 +1226,9 @@ mod tests {
         #[test]
         fn roundtrips_through_display_and_parse() {
             let mut registry = DimRegistry::new("test_reg");
-            let length = registry.add_base("length", Some("L")).unwrap();
-            let time = registry.add_base("time", Some("T")).unwrap();
-            let mass = registry.add_base("mass", Some("M")).unwrap();
+            let length = registry.add_base("length").unwrap();
+            let time = registry.add_base("time").unwrap();
+            let mass = registry.add_base("mass").unwrap();
             let definitions = [
                 &length / &time.try_pow(Exp::int(2)).unwrap(),
                 length.try_pow(Exp::new(3, 2).unwrap()).unwrap(),
