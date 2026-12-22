@@ -128,7 +128,7 @@ arcminute = { symbol = "′", definition = "deg / 60", aliases = ["arcmin"] }   
 arcsecond = { symbol = "″", definition = "arcmin / 60", aliases = ["arcsec"] }    # U+2033
 hectare = { symbol = "ha", definition = "1e4 m^2" }
 liter = { symbol = "L", definition = "1e-3 m^3", prefixes = ["si"], aliases = ["l", "litre", "ℓ"] }
-tonne = { symbol = "t", definition = "1000 kg", prefixes = ["si"], aliases = ["metric_ton"] }
+tonne = { symbol = "t", definition = "1000 kg", prefixes = ["si_multiple"], aliases = ["metric_ton"] }    # no submultiples: a femtotonne would be `ft`, the foot
 atomic_mass_constant = { symbol = "m_u", definition = "1.66053906892e-27 kg" }    # CODATA 2022, measured
 dalton = { symbol = "Da", definition = "m_u", prefixes = ["si"] }
 unified_atomic_mass_unit = { symbol = "u", definition = "m_u" }
