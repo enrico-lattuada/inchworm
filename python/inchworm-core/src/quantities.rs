@@ -787,21 +787,40 @@ impl PyQuantity {
         )
     }
 
-    /// Refuses NumPy's conversion to a plain array (`np.asarray(q)`, `np.array([q, q])`), which
-    /// would box each quantity as one object instead of giving its values: `magnitude` gives the
-    /// values, and `np.stack` builds one quantity from several.
+    /// What NumPy makes of the quantity in `np.asarray(q)` and `np.array([q, q])`: one element of
+    /// an array of objects, as pandas needs for a single quantity. A quantity holding an array is
+    /// refused, since it would be boxed as one object instead of giving its values, and so is any
+    /// other `dtype`, which would drop the unit: `magnitude` gives the values, and `np.stack`
+    /// builds one quantity from several.
     #[pyo3(signature = (dtype = None, copy = None))]
-    fn __array__(
-        &self,
-        dtype: Option<&Bound<'_, PyAny>>,
-        copy: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Py<PyAny>> {
-        let _ = (dtype, copy);
-        Err(PyTypeError::new_err(
-            "a quantity does not convert to a plain array: NumPy would box it as one object, \
-             not its values; use q.magnitude for the values, or np.stack([...]) to build a \
-             quantity from several",
-        ))
+    fn __array__<'py>(
+        slf: &Bound<'py, Self>,
+        dtype: Option<&Bound<'py, PyAny>>,
+        copy: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let _ = copy;
+        let py = slf.py();
+        if axes(&slf.get().magnitude_py(py))? > 0 {
+            return Err(PyTypeError::new_err(
+                "a quantity holding an array does not convert to a plain array: NumPy would box \
+                 it as one object, not its values; use q.magnitude for the values, or \
+                 np.stack([...]) to build a quantity from several",
+            ));
+        }
+        let numpy = py.import("numpy")?;
+        if let Some(dtype) = dtype {
+            let dtype = numpy.call_method1("dtype", (dtype,))?;
+            if dtype.ne(numpy.getattr("object_")?)? {
+                return Err(PyTypeError::new_err(format!(
+                    "a quantity does not convert to {dtype}, which would drop its unit; use \
+                    q.magnitude for its value",
+                )));
+            }
+        }
+        // A 0-d array of objects holding the quantity itself.
+        let boxed = numpy.call_method1("empty", ((), "object"))?;
+        boxed.set_item((), slf)?;
+        Ok(boxed)
     }
 
     /// NumPy's ufuncs on quantities (`np.sqrt(q)`, `np.maximum(a, b)`): each converts its

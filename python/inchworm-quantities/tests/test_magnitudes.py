@@ -175,10 +175,22 @@ def test_an_array_on_the_left_gives_a_quantity():
     [np.asarray, np.array, lambda q: np.array([q, q])],
     ids=["asarray", "array", "an array of quantities"],
 )
-def test_quantities_do_not_become_plain_arrays(convert: Callable[[Quantity], object]):
-    for quantity in [arrays(1, "m"), floats(1, "m")]:
-        with pytest.raises(TypeError, match="magnitude"):
-            convert(quantity)
+def test_a_quantity_holding_an_array_does_not_become_a_plain_array(
+    convert: Callable[[Quantity], object],
+):
+    with pytest.raises(TypeError, match="magnitude"):
+        convert(arrays(1, "m"))
+
+
+def test_a_single_quantity_is_one_element_of_an_array_of_objects():
+    one, half = Quantity(1, "km"), Quantity(500, "m")
+    boxed = np.asarray(one)
+    assert boxed.shape == () and boxed.dtype == object and boxed.item() is one
+    pair = np.array([one, half])
+    assert pair.shape == (2,) and pair[0] is one and pair[1] is half
+    assert np.asarray(one, dtype=object).item() is one
+    with pytest.raises(TypeError, match="would drop its unit"):
+        np.asarray(one, dtype=float)
 
 
 def test_equality_is_structural_and_elementwise():
