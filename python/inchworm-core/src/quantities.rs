@@ -72,6 +72,38 @@ fn axes(magnitude: &Bound<'_, PyAny>) -> PyResult<usize> {
     }
 }
 
+/// Returns whether `value` is an array of objects with a quantity among them. Such an array is not
+/// a magnitude: each of its elements has a unit of its own.
+fn holds_quantities(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let Some(dtype) = value.getattr_opt("dtype")? else {
+        return Ok(false);
+    };
+    let of_objects = match dtype.getattr_opt("kind")? {
+        Some(kind) => kind.eq("O")?,
+        None => false,
+    };
+    if !of_objects {
+        return Ok(false);
+    }
+    let Some(elements) = value.getattr_opt("flat")? else {
+        return Ok(false);
+    };
+    for element in elements.try_iter()? {
+        if element?.is_instance_of::<PyQuantity>() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The error of an array of quantities given where a magnitude or an array of numbers is taken.
+fn array_of_quantities() -> PyErr {
+    PyTypeError::new_err(
+        "an array of quantities is not a magnitude, since each element has its own unit; \
+        np.stack([...]) makes one quantity of them",
+    )
+}
+
 /// A quantity by its magnitude: a float, computed in Rust, or any other Python value (an array,
 /// a `Fraction`), computed with its own operators.
 enum Inner {
@@ -121,7 +153,8 @@ impl Value {
     /// # Errors
     ///
     /// Returns `TypeError` for a value that cannot be a magnitude: `str`, `bytes`, `None`, a
-    /// `list`/`tuple`, a `dict`, or a quantity, whose unit would be lost inside another.
+    /// `list`/`tuple`, a `dict`, a quantity, or an array of quantities, whose unit would be lost
+    /// inside another.
     fn new(value: &Bound<'_, PyAny>) -> PyResult<Self> {
         if value.is_instance_of::<PyFloat>() || value.is_instance_of::<PyInt>() {
             return Ok(Self::Float(value.extract()?));
@@ -131,6 +164,9 @@ impl Value {
                 "a magnitude cannot be a quantity; use q.to(unit) to change its unit, or \
                 q.magnitude for its value",
             ));
+        }
+        if holds_quantities(value)? {
+            return Err(array_of_quantities());
         }
         if value.is_none()
             || value.is_instance_of::<PyString>()

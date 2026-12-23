@@ -5,6 +5,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pytest
@@ -266,3 +267,38 @@ def test_numbers_and_arrays_are_operands():
     assert product.unit == two.unit
     np.testing.assert_array_equal(product.magnitude, [2.0, 4.0])
     assert (two == np.array([2.0])) is False  # a quantity never equals a bare array
+
+
+def objects(*elements: object) -> np.ndarray:
+    """An array of objects holding `elements`, as pandas builds from a column of quantities."""
+    array = np.empty(len(elements), dtype=object)
+    for i, element in enumerate(elements):
+        array[i] = element
+    return array
+
+
+def test_an_array_of_quantities_is_not_a_magnitude():
+    lengths = objects(Quantity(1, "km"), Quantity(500, "m"))
+    two_seconds = Quantity(2, "s")
+    uses: list[Callable[[], object]] = [
+        lambda: Quantity(lengths, "s"),
+        lambda: Quantity(objects(2.0, Quantity(1, "m")), "s"),  # a quantity anywhere in it
+        lambda: two_seconds * lengths,
+        lambda: lengths * two_seconds,
+        lambda: lengths / two_seconds,
+        lambda: objects(Quantity(50, "%")) == Quantity(0.5, "1"),
+        lambda: np.concatenate([lengths, lengths]) + two_seconds,
+    ]
+    for use in uses:
+        with pytest.raises(TypeError, match="np.stack"):
+            use()
+    # Each element still works by itself, and `np.stack` makes one quantity of them.
+    assert lengths.sum() == Quantity(1.5, "km")
+    stacked: Any = np.stack(list(lengths))  # a quantity, which NumPy's types do not say
+    np.testing.assert_array_equal(stacked.magnitude, [1.0, 0.5])
+
+
+def test_an_array_of_other_objects_is_a_magnitude():
+    thirds = Quantity(objects(Fraction(1, 3), Fraction(2, 3)), "m")
+    assert (thirds * 3).magnitude.tolist() == [1, 2]
+    assert (thirds * Quantity(3, "s")).unit == Quantity(1, "m*s").unit
