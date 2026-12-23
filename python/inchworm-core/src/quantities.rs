@@ -685,9 +685,12 @@ impl PyQuantity {
         }
     }
 
-    /// `format(q, spec)`: the magnitude formatted with `spec`, then the unit; a `#`
-    /// in `spec` shows the unit in its pretty form.
+    /// `format(q, spec)`: the magnitude formatted with `spec`, then the unit. A `#` in `spec`
+    /// shows the unit in its pretty form. Without a `spec`, as `str(q)`.
     fn __format__(&self, py: Python<'_>, spec: &str) -> PyResult<String> {
+        if spec.is_empty() {
+            return self.__str__(py);
+        }
         let magnitude = py
             .import("builtins")?
             .call_method1("format", (self.magnitude_py(py), spec))?

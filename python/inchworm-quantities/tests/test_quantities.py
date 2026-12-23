@@ -103,6 +103,12 @@ def test_text_forms(ureg: UnitRegistry):
         Quantity.parse("abc m", registry=ureg)
 
 
+def test_format_with_no_spec_returns_str(ureg: UnitRegistry):
+    quantity = Quantity.parse("1 m", registry=ureg)
+    assert format(quantity) == str(quantity)
+    assert f"{quantity}" == str(quantity)
+
+
 def test_expresses_quantities_in_a_system(ureg: UnitRegistry):
     cgs, si = ureg.system("CGS"), ureg.system("SI")
     assert cgs is not None and si is not None
