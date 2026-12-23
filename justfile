@@ -61,6 +61,7 @@ bench-compare NAME:
 
 # Format the Python files.
 py-fmt:
+    uvx ruff check --select I --fix python
     uvx ruff format python
 
 # Check the Python files' format, and lint them.
@@ -80,12 +81,12 @@ py-develop-release:
 
 # Build the Python core extension, then run the Python tests.
 py-test: py-develop
-    uv pip install --quiet --python "{{venv}}" numpy pytest
+    uv pip install --quiet --python "{{venv}}" numpy pandas pytest
     "{{venv}}/bin/python" -m pytest --import-mode=importlib python
 
 # Type-check the Python packages, and check their stubs against the compiled core.
 py-typecheck: py-develop
-    uv pip install --quiet --python "{{venv}}" mypy numpy pytest
+    uv pip install --quiet --python "{{venv}}" mypy numpy pandas pandas-stubs pytest
     "{{venv}}/bin/python" -m mypy python/inchworm-dimensions
     "{{venv}}/bin/python" -m mypy.stubtest inchworm_dimensions --allowlist python/inchworm-dimensions/stubtest-allowlist.txt
     "{{venv}}/bin/python" -m mypy python/inchworm-units
