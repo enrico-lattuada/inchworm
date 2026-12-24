@@ -161,6 +161,13 @@ class QuantityArray(ExtensionArray):
             return cls(Quantity(scalars, unit), copy=copy)
         return cls(_gather(scalars, unit))
 
+    @classmethod
+    def _from_scalars(cls, scalars: Iterable[object], *, dtype: QuantityDtype) -> Self:
+        """The array pandas builds from results, such as those of `Series.map`, if they can join a
+        column of `dtype`. If it raises, as for plain numbers, pandas picks another dtype."""
+        magnitudes = [_magnitude(scalar, dtype.unit, stated=False) for scalar in scalars]
+        return cls(Quantity(np.array(magnitudes, dtype=float), dtype.unit))
+
     @property
     def quantity(self) -> Quantity:
         """The whole column as one quantity, with NaN for missing values. It shares the magnitudes
@@ -223,6 +230,19 @@ class QuantityArray(ExtensionArray):
         fill = _magnitude(fill_value, self._unit, stated=False)
         taken = take(self._magnitudes, indexer, allow_fill=allow_fill, fill_value=fill)
         return type(self)(Quantity(cast("npt.NDArray[np.float64]", taken), self._unit))
+
+    # pandas would build a column from the given value alone, with the dtype of this one, and so
+    # accept a plain number. Reading the value back from `_from_scalars` applies the rules first.
+    def insert(self, loc: int, item: object) -> Self:
+        """This array with `item` inserted before the position `loc`."""
+        value = self._from_scalars([item], dtype=self.dtype)[0]
+        inserted: Self = super().insert(loc, value)  # type: ignore[misc] # not in the stubs
+        return inserted
+
+    def shift(self, periods: int = 1, fill_value: object = None) -> Self:
+        """The elements moved by `periods` positions, with `fill_value` in the freed ones."""
+        value = self._from_scalars([fill_value], dtype=self.dtype)[0]
+        return super().shift(periods, value)
 
     @classmethod
     def _concat_same_type(cls, to_concat: Sequence[Self]) -> Self:

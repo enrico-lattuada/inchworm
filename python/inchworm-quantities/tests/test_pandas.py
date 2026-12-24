@@ -286,3 +286,42 @@ def test_a_read_only_array_shares_read_only_magnitudes():
             shared[0] = Quantity(5, "m")
     # Only this array is read-only, not the values it was made of.
     assert values.flags.writeable
+
+
+def test_results_that_can_join_a_column_stay_in_it():
+    column = pd.Series(lengths(1000, np.nan))
+    mapped = column.map(lambda q: Quantity(1, "km") + q, na_action="ignore")
+    assert mapped.dtype == QuantityDtype("m")
+    np.testing.assert_array_equal(magnitudes(mapped.array), [2000, np.nan])
+
+
+def test_other_results_leave_the_column():
+    numbers = pd.Series(lengths(1, 2)).map(lambda q: q.magnitude)
+    assert numbers.dtype == float and list(numbers) == [1, 2]
+    readings = pd.Series(QuantityArray(Quantity(np.array([20.0]), "degC")))
+    differences = readings.map(lambda q: q - Quantity(17, "degC"))
+    assert differences.dtype == object
+    assert differences[0].is_close(Quantity(3, "K"))
+
+
+def test_a_new_row_takes_the_unit_of_the_column():
+    column = pd.Series(lengths(1))
+    column.loc["new"] = Quantity(1, "km")
+    assert magnitudes(column.array) == [1, 1000]
+
+
+def test_inserted_and_shifted_values_take_the_unit_of_the_column():
+    array = lengths(1, 2)
+    assert magnitudes(array.insert(1, Quantity(1, "km"))) == [1, 1000, 2]
+    np.testing.assert_array_equal(magnitudes(array.insert(0, None)), [np.nan, 1, 2])
+    assert magnitudes(array.shift(1, Quantity(1, "km"))) == [1000, 1]
+    np.testing.assert_array_equal(magnitudes(array.shift()), [np.nan, 1])
+
+
+@pytest.mark.parametrize("value", [7.0, Quantity(3, "delta_degC")])
+def test_values_that_cannot_join_are_not_inserted(value: object):
+    readings = QuantityArray(Quantity(np.array([20.0]), "degC"))
+    with pytest.raises((TypeError, QuantityError)):
+        readings.insert(0, value)
+    with pytest.raises((TypeError, QuantityError)):
+        readings.shift(1, value)
