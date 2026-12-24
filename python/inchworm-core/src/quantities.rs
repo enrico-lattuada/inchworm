@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 use inchworm_quantities::{CompatPolicy, Quantity, QuantityError, global_policy};
 use inchworm_units::{DeltaUnit, Unit, UnitError};
 use pyo3::{
-    exceptions::PyTypeError,
+    exceptions::{PyTypeError, PyValueError},
     prelude::*,
     pyclass::CompareOp,
     sync::PyOnceLock,
@@ -26,6 +26,8 @@ use crate::{
     units::{PySystem, PyUnit, PyUnitRegistry, UnitLike, get_default_registry},
 };
 
+use convert::convert;
+use exponent::{Exponent, not_exact};
 use lazy::Lazy;
 
 mod exceptions {
@@ -190,6 +192,13 @@ impl Value {
 enum Operand<'py> {
     Quantity(PyRef<'py, PyQuantity>),
     Unit(PyRef<'py, PyUnit>),
+    Value(MagnitudeOperand<'py>),
+}
+
+/// The exponent of `**`: a dimensionless quantity, or a dimensionless magnitude.
+#[derive(FromPyObject)]
+enum ExponentOperand<'py> {
+    Quantity(PyRef<'py, PyQuantity>),
     Value(MagnitudeOperand<'py>),
 }
 
@@ -626,6 +635,68 @@ impl PyQuantity {
         self.unary(py, |q| q.try_neg(), |q| q.try_neg())
     }
 
+    /// The same quantity, its magnitude copied if it is an array.
+    fn __pos__(&self, py: Python<'_>) -> PyResult<Self> {
+        let magnitude = self.magnitude_py(py).pos()?;
+        Ok(Self::with(Value::new(&magnitude)?, self.unit_ref().clone()))
+    }
+
+    /// The absolute value, in the same unit. No reading: its sign depends on the unit.
+    fn __abs__(&self, py: Python<'_>) -> PyResult<Self> {
+        if let Unit::Point(point) = self.unit_ref() {
+            return Err(to_py(QuantityError::ReadingArgument {
+                unit: point.to_string(),
+            }));
+        }
+        let magnitude = self.magnitude_py(py).abs()?;
+        Ok(Self::with(Value::new(&magnitude)?, self.unit_ref().clone()))
+    }
+
+    /// The magnitude and the unit to the power `exponent`. A quantity with a dimension takes an
+    /// exact one, an int or a `Fraction`; a dimensionless quantity also takes any other number, and
+    /// an array.
+    fn __pow__(
+        &self,
+        py: Python<'_>,
+        exponent: ExponentOperand<'_>,
+        modulo: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        reject_modulus(modulo)?;
+        let policy = policy_or_effective(py, None)?;
+        let exponent = match exponent {
+            ExponentOperand::Quantity(q) => {
+                Exponent::new(q.magnitude_py(py), Some(q.unit_ref()), &policy)?
+            }
+            ExponentOperand::Value(MagnitudeOperand(value)) => Exponent::new(value, None, &policy)?,
+        };
+        let (base, unit) = match exponent.exact {
+            Some(exact) => {
+                let unit = self.unit_ref().try_pow(exact);
+                (self.magnitude_py(py), unit.map_err(crate::units::to_py)?)
+            }
+            None => {
+                let one = Unit::Delta(DeltaUnit::dimensionless());
+                let converter = self.unit_ref().converter_to_with(&one, &policy);
+                let converter = converter.map_err(not_exact)?;
+                (convert(self.magnitude_py(py), converter)?, one)
+            }
+        };
+        Ok(Self::with(Value::new(&exponent.raise(&base)?)?, unit))
+    }
+
+    /// The number, or the array, `base` to the power of this dimensionless quantity.
+    fn __rpow__(
+        &self,
+        py: Python<'_>,
+        base: MagnitudeOperand<'_>,
+        modulo: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        reject_modulus(modulo)?;
+        let policy = policy_or_effective(py, None)?;
+        let exponent = Exponent::new(self.magnitude_py(py), Some(self.unit_ref()), &policy)?;
+        Self::dimensionless(&exponent.raise(&base.0)?)
+    }
+
     /// Structural equality: the same magnitude in the same unit (`1 km != 1000 m`; see
     /// `is_close`). Elementwise for arrays: equal elements in the same unit, none in different
     /// units. `False` for any other type.
@@ -848,6 +919,16 @@ impl PyQuantity {
         kwargs: &Bound<'py, PyDict>,
     ) -> PyResult<Py<PyAny>> {
         numpy::function::array_function(func, types, args, kwargs)
+    }
+}
+
+/// The error of `pow(q, exponent, modulo)`, whose modulus quantities do not support.
+fn reject_modulus(modulo: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+    match modulo {
+        Some(_) => Err(PyValueError::new_err(
+            "pow() with a modulus is not supported",
+        )),
+        None => Ok(()),
     }
 }
 

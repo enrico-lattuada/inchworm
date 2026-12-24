@@ -1,6 +1,7 @@
 """Magnitudes other than float: arrays, fractions, NumPy scalars."""
 
 import copy
+import math
 import subprocess
 import sys
 from collections.abc import Callable
@@ -38,6 +39,12 @@ OPERATIONS: dict[str, Operation] = {
     "number times": lambda make: 2 * make(3, "km"),
     "number over": lambda make: 2 / make(4, "s"),
     "neg": lambda make: -make(3, "km"),
+    "pos, of a reading": lambda make: +make(-20, "degC"),
+    "abs": lambda make: abs(make(-3, "km")),
+    "power": lambda make: make(3, "km") ** 2,
+    "fraction as exponent": lambda make: make(4, "m^2") ** Fraction(1, 2),
+    "ratio to an inexact power": lambda make: make(400, "%") ** 0.5,
+    "ratio as exponent": lambda make: 0.5 ** make(200, "%"),
 }
 
 # Operations that fail, with the error that they raise.
@@ -46,6 +53,9 @@ FAILURES: dict[str, Operation] = {
     "difference minus reading": lambda make: make(5, "delta_degC") - make(20, "degC"),
     "scaled reading": lambda make: make(20, "degC") * 2,
     "negated reading": lambda make: -make(20, "degC"),
+    "absolute value of a reading": lambda make: abs(make(-20, "degC")),
+    "power of a reading": lambda make: make(20, "degC") ** 2,
+    "length as exponent": lambda make: 2 ** make(2, "m"),
     "incompatible": lambda make: make(1, "m") + make(1, "s"),
     "partially compatible": lambda make: make(1, "rad/s").to("1/s"),
 }
@@ -314,3 +324,68 @@ def test_an_array_of_other_objects_is_a_magnitude():
     thirds = Quantity(objects(Fraction(1, 3), Fraction(2, 3)), "m")
     assert (thirds * 3).magnitude.tolist() == [1, 2]
     assert (thirds * Quantity(3, "s")).unit == Quantity(1, "m*s").unit
+
+
+@pytest.mark.parametrize(
+    ("base", "exponent", "expected"),
+    [
+        (Quantity(3, "m"), 2, Quantity(9, "m^2")),
+        (Quantity(2, "m"), -1, Quantity(0.5, "1/m")),
+        (Quantity(4, "m^2"), Fraction(1, 2), Quantity(2, "m")),
+        (Quantity(Fraction(1, 2), "m"), 2, Quantity(Fraction(1, 4), "m^2")),
+        (Quantity(2, "m"), 0, Quantity(1, "1")),
+        (Quantity(200, "%"), 2, Quantity(40_000, "%^2")),
+        # Any exponent on a ratio, which converts to `1`.
+        (Quantity(400, "%"), 0.5, Quantity(2, "1")),
+        # An exponent can be a ratio too, on either side.
+        (Quantity(3, "m"), Quantity(200, "%"), Quantity(9, "m^2")),
+        (0.5, Quantity(200, "%"), Quantity(0.25, "1")),
+    ],
+)
+def test_powers(base: Any, exponent: Any, expected: Quantity):
+    assert base**exponent == expected
+
+
+def test_powers_with_arrays():
+    powers = Quantity(200, "%") ** np.array([1, 2])
+    assert powers.unit == Quantity(1, "1").unit
+    np.testing.assert_array_equal(powers.magnitude, [2, 4])
+    assert (arrays(4, "m^2") ** Fraction(1, 2)).magnitude.dtype == float
+
+
+def test_powers_of_floats_do_not_raise():
+    # Python raises for the first, and gives a complex number for the second. NumPy does not.
+    assert (Quantity(0, "m") ** -1).magnitude == math.inf
+    assert math.isnan((Quantity(-8, "m^3") ** Fraction(1, 3)).magnitude)
+
+
+@pytest.mark.parametrize(
+    ("base", "exponent", "error", "message"),
+    [
+        (Quantity(2, "m"), 0.5, ValueError, "exact scalar exponent"),
+        (Quantity(2, "m"), np.array([1, 2]), ValueError, "exact scalar exponent"),
+        (Quantity(20, "degC"), 2, UnitError, "point unit"),
+        (Quantity(2, "m"), Quantity(2, "m"), UnitError, "cannot convert"),
+        (2, Quantity(2, "m"), UnitError, "cannot convert"),
+        (Quantity(2, "m"), "2", TypeError, "unsupported operand"),
+    ],
+)
+def test_refused_powers(base: Any, exponent: Any, error: type[Exception], message: str):
+    with pytest.raises(error, match=message):
+        base**exponent
+
+
+def test_a_power_takes_no_modulus():
+    with pytest.raises(ValueError, match="modulus"):
+        pow(Quantity(2, "m"), 2, 3)  # type: ignore[misc]
+
+
+def test_signs():
+    assert abs(Quantity(-2, "m")) == Quantity(2, "m")
+    assert abs(Quantity(Fraction(-1, 2), "m")) == Quantity(Fraction(1, 2), "m")
+    assert +Quantity(-20, "degC") == Quantity(-20, "degC")
+
+
+def test_unary_plus_copies_an_array():
+    array = np.array([1.0, 2.0])
+    assert not np.shares_memory((+Quantity(array, "m")).magnitude, array)

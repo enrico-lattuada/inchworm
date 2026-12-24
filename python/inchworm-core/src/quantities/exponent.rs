@@ -48,6 +48,17 @@ impl<'py> Exponent<'py> {
             exact,
         })
     }
+
+    /// `base ** self`, on magnitudes. On floats as in Rust and NumPy: Python raises for
+    /// `0.0 ** -1`, and gives a complex number for `(-8.0) ** 0.5`.
+    pub(super) fn raise(&self, base: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        match (as_float(base), as_float(&self.value)) {
+            (Some(base), Some(exponent)) => {
+                Ok(PyFloat::new(self.value.py(), base.powf(exponent)).into_any())
+            }
+            _ => base.pow(&self.value, base.py().None()),
+        }
+    }
 }
 
 /// The error for an exponent that is not exact, on a base that `err` says is not dimensionless.
