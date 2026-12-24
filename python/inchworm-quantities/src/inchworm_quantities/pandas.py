@@ -1,6 +1,9 @@
 """Quantities in pandas: a column holds its magnitudes in one unit, which its dtype names, as in
 `inchworm[m]`.
 
+A quantity needs a dtype to become a column: `pd.Series(q, dtype="inchworm[m]")`. To multiply a
+column of plain numbers by a quantity, first give it a unit: `numbers.astype("inchworm[1]") * q`.
+
 Importing this module registers the dtype with pandas, and gives its columns of quantities the
 methods of `QuantityAccessor`, as in `lengths.inchworm.to("km")`.
 """
