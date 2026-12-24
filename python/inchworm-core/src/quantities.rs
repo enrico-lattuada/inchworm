@@ -2,6 +2,7 @@
 //! policy, and the scope variable behind `allow`.
 
 mod convert;
+mod exponent;
 mod lazy;
 mod numpy;
 

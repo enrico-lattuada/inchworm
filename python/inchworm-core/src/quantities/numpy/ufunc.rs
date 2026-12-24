@@ -4,14 +4,19 @@ use inchworm_dimensions::Exp;
 use inchworm_quantities::{Readings, Requirement, ResultUnit, Signature};
 use inchworm_units::{DeltaUnit, Unit};
 use pyo3::{
-    exceptions::{PyTypeError, PyValueError},
+    exceptions::PyTypeError,
     prelude::*,
-    types::{PyDict, PyFloat, PyInt, PyTuple},
+    types::{PyDict, PyTuple},
 };
 
 use super::{is_plain, wrap};
 
-use crate::quantities::{PyQuantity, convert::convert, policy_or_effective, to_py};
+use crate::quantities::{
+    PyQuantity,
+    convert::convert,
+    exponent::{Exponent, not_exact},
+    policy_or_effective, to_py,
+};
 
 /// How a ufunc treats the units of its arguments and results.
 #[derive(Clone, Copy)]
@@ -189,32 +194,6 @@ pub(in crate::quantities) fn support() -> Vec<(&'static str, bool)> {
         .collect()
 }
 
-/// The exact value of `value` as an exponent: an `int`, an integral `float`, or a rational such as
-/// a `Fraction`; `None` for anything else, such as an array or `0.5`.
-fn exact_exponent(value: &Bound<'_, PyAny>) -> PyResult<Option<Exp>> {
-    if value.is_instance_of::<PyInt>() {
-        Ok(value.extract::<i64>().ok().map(Exp::int))
-    } else if value.is_instance_of::<PyFloat>() {
-        let float: f64 = value.extract()?;
-        // Whithin -2^53 and +2^53, a float without a fractional part is an exact integer; beyond,
-        // the spacing between floats exceeds 1.
-        Ok(
-            (float.fract() == 0.0 && float.abs() < 9.007_199_254_740_992e15)
-                .then(|| Exp::int(float as i64)),
-        )
-    } else if value.is_instance(&value.py().import("numbers")?.getattr("Rational")?)? {
-        let (Ok(num), Ok(den)) = (
-            value.getattr("numerator")?.extract::<i64>(),
-            value.getattr("denominator")?.extract::<i64>(),
-        ) else {
-            return Ok(None);
-        };
-        Ok(Exp::new(num, den).ok())
-    } else {
-        Ok(None)
-    }
-}
-
 /// What a ufunc of two arguments of a kind gives.
 #[derive(Clone, Copy)]
 enum SameKindResult {
@@ -248,11 +227,12 @@ fn dimensionless(arguments: usize, results: usize, one: &Unit) -> Signature {
     })
 }
 
-/// The signature of a ufunc following `rule` on `inputs`; `None` if no unit makes sense of it.
-fn signature(rule: UnitRule, inputs: &[Bound<'_, PyAny>]) -> PyResult<Option<Signature>> {
+/// The signature of a ufunc following `rule`; `None` if no unit makes sense of it. `exponent` is the
+/// exact exponent of [`UnitRule::Exponentiation`], if it has one.
+fn signature(rule: UnitRule, exponent: Option<Exp>) -> Option<Signature> {
     let one = Unit::Delta(DeltaUnit::dimensionless());
-    Ok(Some(match rule {
-        UnitRule::Rejected => return Ok(None),
+    Some(match rule {
+        UnitRule::Rejected => return None,
         UnitRule::Product => Signature::new(|s| {
             let x = s.argument(Requirement::Any, Readings::Rejected);
             let y = s.argument(Requirement::Any, Readings::Rejected);
@@ -272,16 +252,16 @@ fn signature(rule: UnitRule, inputs: &[Bound<'_, PyAny>]) -> PyResult<Option<Sig
             let x = s.argument(Requirement::Any, Readings::Allowed);
             s.result(ResultUnit::UnitOf(x));
         }),
-        UnitRule::Exponentiation => {
-            match inputs.get(1).map(exact_exponent).transpose()?.flatten() {
-                Some(power) => Signature::new(|s| {
-                    let x = s.argument(Requirement::Any, Readings::Rejected);
-                    s.argument(Requirement::ConvertedTo(one.clone()), Readings::Rejected);
-                    s.result(ResultUnit::Product(vec![(x, power)]));
-                }),
-                None => dimensionless(2, 1, &one),
-            }
-        }
+        UnitRule::Exponentiation => Signature::new(|s| {
+            // Without an exact exponent, `x` converts to `1`, which stays `1` to any power.
+            let (requirement, power) = match exponent {
+                Some(power) => (Requirement::Any, power),
+                None => (Requirement::ConvertedTo(one.clone()), Exp::ONE),
+            };
+            let x = s.argument(requirement, Readings::Rejected);
+            s.argument(Requirement::ConvertedTo(one.clone()), Readings::Rejected);
+            s.result(ResultUnit::Product(vec![(x, power)]));
+        }),
         UnitRule::Sum => Signature::sum(),
         UnitRule::Difference => Signature::difference(),
         UnitRule::Extremum => same_kind(Readings::Allowed, SameKindResult::UnitOfFirst),
@@ -331,7 +311,7 @@ fn signature(rule: UnitRule, inputs: &[Bound<'_, PyAny>]) -> PyResult<Option<Sig
             s.result(ResultUnit::Number);
         }),
         UnitRule::Dimensionless { arguments, results } => dimensionless(arguments, results, &one),
-    }))
+    })
 }
 
 /// `Quantity.__array_ufunc__`: `ufunc`'s `method` on `inputs`, at least one of them a quantity.
@@ -385,7 +365,16 @@ pub(in crate::quantities) fn array_ufunc<'py>(
             return Ok(py.NotImplemented());
         }
     }
-    let Some(signature) = signature(rule, &magnitudes)? else {
+    let policy = policy_or_effective(py, None)?;
+    let mut exact = None;
+    if matches!(rule, UnitRule::Exponentiation)
+        && let [_, magnitude] = magnitudes.as_mut_slice()
+    {
+        let exponent = Exponent::new(magnitude.clone(), units[1].take().as_ref(), &policy)?;
+        *magnitude = exponent.value;
+        exact = exponent.exact;
+    }
+    let Some(signature) = signature(rule, exact) else {
         return Ok(py.NotImplemented());
     };
     let planned_units: Vec<Option<&Unit>> = if reduction {
@@ -393,15 +382,11 @@ pub(in crate::quantities) fn array_ufunc<'py>(
     } else {
         units.iter().map(Option::as_ref).collect()
     };
-    let policy = policy_or_effective(py, None)?;
     let plan = match signature.plan(&planned_units, &policy) {
         Ok(plan) => plan,
         // An exponent that is not exact gets the signature of a bare dimensionless base: say why.
-        Err(err) if matches!(rule, UnitRule::Exponentiation) => {
-            return Err(PyValueError::new_err(format!(
-                "{err}; a quantity with a dimension takes an exact scalar exponent, an int or a \
-                Fraction (or use np.sqrt, np.cbrt)"
-            )));
+        Err(err) if matches!(rule, UnitRule::Exponentiation) && exact.is_none() => {
+            return Err(not_exact(err));
         }
         Err(err) => return Err(to_py(err)),
     };

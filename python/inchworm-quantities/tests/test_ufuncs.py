@@ -32,7 +32,13 @@ ACCEPTED: dict[str, tuple[Callable[[], Any], list[tuple[Any, str | None]]]] = {
     "fraction exponent": (lambda: np.power(Q(4, "m^2"), Fraction(1, 2)), [(2, "m")]),
     "array exponent": (
         lambda: np.power(Q(200, "%"), np.array([1, 2])),
-        [(np.array([2.0, 4.0]), None)],
+        [(np.array([2.0, 4.0]), "1")],
+    ),
+    "inexact exponent of a ratio": (lambda: np.power(Q(400, "%"), 0.5), [(2, "1")]),
+    "quantity as exponent": (lambda: np.power(Q(2, "m"), Q(300, "%")), [(8, "m^3")]),
+    "fraction exponent of an array": (
+        lambda: np.power(Q(np.array([4.0, 9.0]), "m^2"), Fraction(1, 2)),
+        [(np.array([2.0, 3.0]), "m")],
     ),
     "sum": (lambda: np.add(Q(20, "degC"), Q(5, "K")), [(25, "degC")]),
     "difference": (lambda: np.subtract(Q(25, "degC"), Q(68, "degF")), [(5, "K")]),
@@ -64,6 +70,8 @@ REJECTED: dict[str, tuple[Callable[[], Any], type[Exception]]] = {
     "power of a reading": (lambda: np.sqrt(Q(20, "degC")), QuantityError),
     "inexact exponent": (lambda: np.power(Q(2, "m"), 0.5), ValueError),
     "array exponent": (lambda: np.power(Q(2, "m"), np.array([1, 2])), ValueError),
+    "exact exponent of a reading": (lambda: np.power(Q(20, "degC"), 2), QuantityError),
+    "exponent with a dimension": (lambda: np.power(Q(2, "m"), Q(2, "m")), UnitError),
     "sum of readings": (lambda: np.add(Q(20, "degC"), Q(5, "degC")), QuantityError),
     "extremum of two kinds": (lambda: np.maximum(Q(1, "m"), Q(1, "s")), UnitError),
     "a reading and a difference": (lambda: np.less(Q(20, "degC"), Q(5, "K")), QuantityError),
@@ -88,6 +96,11 @@ def check(result: Any, expected: tuple[Any, str | None]) -> None:
         assert isinstance(result, Quantity), result
         assert result.unit == get_default_registry().parse(unit)
         np.testing.assert_allclose(result.magnitude, magnitude, atol=1e-15)
+
+
+def test_a_fraction_does_not_make_an_array_of_objects():
+    sides: Any = np.power(Q(np.array([4.0, 9.0]), "m^2"), Fraction(1, 2))
+    assert sides.magnitude.dtype == float
 
 
 def test_every_numpy_ufunc_is_in_the_table_once():
