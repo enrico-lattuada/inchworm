@@ -7,16 +7,16 @@ Importing this module registers the dtype with pandas.
 import builtins
 import math
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from numbers import Real
-from typing import Self, overload
+from typing import Any, Self, cast, overload
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-from pandas.api.extensions import ExtensionArray, ExtensionDtype, register_extension_dtype
+from pandas.api.extensions import ExtensionArray, ExtensionDtype, register_extension_dtype, take
 from pandas.api.indexers import check_array_indexer
-from pandas.api.typing.aliases import ScalarIndexer, SequenceIndexer
+from pandas.api.typing.aliases import DtypeObj, ScalarIndexer, SequenceIndexer, TakeIndexer
 
 from inchworm_quantities import Quantity
 from inchworm_units import Unit, get_default_registry
@@ -68,6 +68,18 @@ class QuantityDtype(ExtensionDtype):
         """The class of the arrays that pandas stores columns of this dtype in."""
         return QuantityArray
 
+    def _get_common_dtype(self, dtypes: list[DtypeObj]) -> Self | None:
+        """This dtype, if columns of all `dtypes` can join one of this dtype: they combine in the
+        unit of the first one. `None` otherwise, and pandas combines them in a column of objects."""
+        for dtype in dtypes:
+            if not isinstance(dtype, QuantityDtype):
+                return None
+            try:
+                _join(Quantity(0.0, dtype.unit), self.unit)
+            except ValueError:
+                return None
+        return self
+
 
 def _element(quantity: Quantity) -> Quantity | float:
     """What an element of a column reads as: `quantity`, or `nan` if it is missing."""
@@ -79,29 +91,41 @@ def _is_missing(scalar: object) -> bool:
     return scalar is None or scalar is pd.NA or (isinstance(scalar, Real) and math.isnan(scalar))
 
 
-def _magnitude(scalar: object, unit: Unit, *, numbers: bool) -> float:
-    """The magnitude of `scalar` in `unit`, or NaN if it is missing. With `numbers`, a plain number
-    is taken in `unit`; otherwise it is refused."""
+def _join(quantity: Quantity, unit: Unit) -> Quantity:
+    """`quantity` in `unit`, to join other quantities in it. Unlike `to`, it does not mix readings
+    and differences: `to` makes a difference of 3 delta_degC a reading of -270.15°C."""
+    if quantity.unit == unit:
+        return quantity
+    # NumPy's functions on quantities follow this rule, and give the unit of the first choice.
+    # Its stubs do not know that they take quantities, hence `Any`.
+    choices: list[Any] = [Quantity(0.0, unit), quantity]
+    return cast(Quantity, np.where(False, *choices))
+
+
+def _magnitude(scalar: object, unit: Unit, *, stated: bool) -> float:
+    """The magnitude of `scalar` in `unit`, or NaN if it is missing. If the unit is `stated`, by a
+    dtype, a plain number is taken in it, and a quantity is converted as with `to`. Otherwise a
+    number is refused, and a quantity has to join others in `unit`."""
     if isinstance(scalar, Quantity):
-        return float(scalar.to(unit).magnitude)
+        return float((scalar.to(unit) if stated else _join(scalar, unit)).magnitude)
     # `float` and `int` are `Real` too, but checking them first is much faster.
-    if numbers and isinstance(scalar, (float, int, Real)):
+    if stated and isinstance(scalar, (float, int, Real)):
         return float(scalar)
     if _is_missing(scalar):
         return math.nan
     raise TypeError(f"a column of quantities takes quantities, not {scalar!r}: give it a unit")
 
 
-def _gather(scalars: Iterable[object], unit: Unit | None, *, numbers: bool) -> Quantity:
+def _gather(scalars: Iterable[object], unit: Unit | None) -> Quantity:
     """One quantity holding all `scalars` in `unit`, or in the unit of the first quantity if `unit`
-    is `None`, with NaN for missing values. With `numbers`, plain numbers are taken in `unit`;
-    otherwise they are refused."""
+    is `None`, with NaN for missing values."""
     scalars = list(scalars)
+    stated = unit is not None
     if unit is None:
         unit = next((scalar.unit for scalar in scalars if isinstance(scalar, Quantity)), None)
         if unit is None:
             raise TypeError("cannot tell the unit of the column: give a dtype, such as inchworm[m]")
-    magnitudes = [_magnitude(scalar, unit, numbers=numbers) for scalar in scalars]
+    magnitudes = [_magnitude(scalar, unit, stated=stated) for scalar in scalars]
     return Quantity(np.array(magnitudes, dtype=float), unit)
 
 
@@ -111,10 +135,13 @@ class QuantityArray(ExtensionArray):
 
     _magnitudes: npt.NDArray[np.float64]
     _unit: Unit
+    # pandas' flag for an array that must not change.
+    _readonly: bool
 
     def __init__(self, quantity: Quantity, *, copy: bool = False) -> None:
         self._magnitudes = np.array(quantity.magnitude, dtype=float, copy=copy or None)
         self._unit = quantity.unit
+        self._readonly = not self._magnitudes.flags.writeable
         if self._magnitudes.ndim != 1:
             raise ValueError(f"a column takes one axis of magnitudes, not {self._magnitudes.ndim}")
 
@@ -125,18 +152,24 @@ class QuantityArray(ExtensionArray):
         """The array pandas builds from `scalars`, in the unit of `dtype`, or in that of the first
         quantity if there is no `dtype`."""
         unit = None if dtype is None else dtype.unit
+        if isinstance(scalars, QuantityArray):
+            scalars = scalars.quantity
         if isinstance(scalars, Quantity):
             return cls(scalars if unit is None else scalars.to(unit), copy=copy)
         # Plain numbers are in the unit of the dtype. This is the fast path for whole arrays.
         if unit is not None and isinstance(scalars, np.ndarray) and scalars.dtype.kind in "iuf":
             return cls(Quantity(scalars, unit), copy=copy)
-        return cls(_gather(scalars, unit, numbers=unit is not None))
+        return cls(_gather(scalars, unit))
 
     @property
     def quantity(self) -> Quantity:
         """The whole column as one quantity, with NaN for missing values. It shares the magnitudes
-        of the column."""
-        return Quantity(self._magnitudes, self._unit)
+        of the column, which can be changed through it unless the column is read-only."""
+        magnitudes = self._magnitudes
+        if self._readonly:
+            magnitudes = magnitudes.view()
+            magnitudes.flags.writeable = False
+        return Quantity(magnitudes, self._unit)
 
     @property
     def dtype(self) -> QuantityDtype:
@@ -157,6 +190,22 @@ class QuantityArray(ExtensionArray):
         selected = self.quantity[check_array_indexer(self, key)]
         return _element(selected) if selected.ndim == 0 else type(self)(selected)
 
+    def __setitem__(self, key: ScalarIndexer | SequenceIndexer, value: object, /) -> None:
+        """Stores `value` in the unit of the column: a quantity, a missing value, or several of
+        them. A plain number is refused, since it does not say its unit."""
+        if self._readonly:
+            raise ValueError("Cannot modify read-only array")
+        if isinstance(value, QuantityArray):
+            value = value.quantity
+        magnitudes: float | list[float]
+        if isinstance(value, Quantity):
+            magnitudes = _join(value, self._unit).magnitude
+        elif isinstance(value, Iterable) and not isinstance(value, str):
+            magnitudes = [_magnitude(scalar, self._unit, stated=False) for scalar in value]
+        else:
+            magnitudes = _magnitude(value, self._unit, stated=False)
+        self._magnitudes[check_array_indexer(self, key)] = magnitudes
+
     def __iter__(self) -> Iterator[Quantity | float]:
         return map(_element, self.quantity)
 
@@ -165,6 +214,21 @@ class QuantityArray(ExtensionArray):
 
     def copy(self) -> Self:
         return type(self)(self.quantity, copy=True)
+
+    def take(
+        self, indexer: TakeIndexer, *, allow_fill: bool = False, fill_value: object = None
+    ) -> Self:
+        """The elements at the positions `indexer`. With `allow_fill`, the position -1 gives
+        `fill_value`, or a missing value without one."""
+        fill = _magnitude(fill_value, self._unit, stated=False)
+        taken = take(self._magnitudes, indexer, allow_fill=allow_fill, fill_value=fill)
+        return type(self)(Quantity(cast("npt.NDArray[np.float64]", taken), self._unit))
+
+    @classmethod
+    def _concat_same_type(cls, to_concat: Sequence[Self]) -> Self:
+        """The rows of all arrays in one. pandas has converted them to one dtype before."""
+        quantities: list[Any] = [array.quantity for array in to_concat]
+        return cls(cast(Quantity, np.concatenate(quantities)))
 
     def _formatter(self, boxed: bool = False) -> Callable[[object], str]:
         return str

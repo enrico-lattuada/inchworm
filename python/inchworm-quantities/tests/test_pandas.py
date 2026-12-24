@@ -8,7 +8,14 @@ import pandas as pd
 import pytest
 from pandas.api.types import pandas_dtype
 
-from inchworm_quantities import Quantity, UnitError, get_default_registry
+from inchworm_quantities import (
+    CompatRule,
+    Quantity,
+    QuantityError,
+    UnitError,
+    allow,
+    get_default_registry,
+)
 from inchworm_quantities.pandas import QuantityArray, QuantityDtype
 
 
@@ -151,3 +158,131 @@ def test_a_column_shows_its_unit():
         ["1", "NaN"],
         ["dtype:", "inchworm[m]"],
     ]
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        (0, Quantity(1, "km"), [1000, 2, 3]),
+        (0, Quantity(5, "m"), [5, 2, 3]),
+        (0, None, [np.nan, 2, 3]),
+        (0, np.nan, [np.nan, 2, 3]),
+        (slice(0, 2), Quantity(1, "km"), [1000, 1000, 3]),
+        (slice(0, 2), Quantity(np.array([1.0, 2.0]), "km"), [1000, 2000, 3]),
+        (slice(0, 2), [Quantity(1, "km"), None], [1000, np.nan, 3]),
+        (slice(0, 2), pd.Series([1, 2], dtype="inchworm[km]"), [1000, 2000, 3]),
+        ([True, False, True], Quantity(0, "m"), [0, 2, 0]),
+    ],
+)
+def test_assigned_quantities_take_the_unit_of_the_column(
+    key: int | slice | list[int], value: object, expected: list[float]
+):
+    array = lengths(1, 2, 3)
+    array[key] = value
+    np.testing.assert_array_equal(magnitudes(array), expected)
+
+
+@pytest.mark.parametrize(
+    ("value", "error", "message"),
+    [
+        (7.0, TypeError, "not 7.0"),
+        ([7.0], TypeError, "not 7.0"),
+        ("abc", TypeError, "not 'abc'"),
+        (Quantity(1, "s"), UnitError, "time"),
+    ],
+)
+def test_assigning_anything_else_is_refused(value: object, error: type[Exception], message: str):
+    array = lengths(1, 2)
+    with pytest.raises(error, match=message):
+        array[:1] = value
+    assert magnitudes(array) == [1, 2]
+
+
+def test_gaps_are_filled_with_quantities():
+    array = lengths(1, np.nan)
+    assert magnitudes(array.fillna(Quantity(1, "km"))) == [1, 1000]
+    with pytest.raises(TypeError, match="give it a unit"):
+        array.fillna(0.0)
+
+
+def test_positions_without_a_row_are_missing():
+    array = lengths(1, 2)
+    np.testing.assert_array_equal(magnitudes(array.take([1, -1])), [2, 2])
+    np.testing.assert_array_equal(magnitudes(array.take([1, -1], allow_fill=True)), [2, np.nan])
+    filled = array.take([1, -1], allow_fill=True, fill_value=Quantity(1, "km"))
+    assert magnitudes(filled) == [2, 1000]
+
+
+def test_columns_of_one_kind_combine_in_the_unit_of_the_first():
+    kilometres = pd.Series([1], dtype="inchworm[km]")
+    joined = pd.concat([kilometres, pd.Series(lengths(500))])
+    assert joined.dtype == QuantityDtype("km")
+    assert list(joined) == [Quantity(1, "km"), Quantity(0.5, "km")]
+
+
+@pytest.mark.parametrize("other", ["inchworm[s]", "float64"])
+def test_other_columns_combine_as_objects(other: str):
+    second = pd.Series([2.0], dtype=other)
+    joined = pd.concat([pd.Series(lengths(1)), second])
+    assert joined.dtype == object
+    assert list(joined) == [Quantity(1, "m"), second[0]]
+
+
+def test_partially_compatible_columns_combine_if_allowed():
+    columns = [pd.Series([1.0], dtype=f"inchworm[{unit}]") for unit in ("Hz", "Bq")]
+    assert pd.concat(columns).dtype == object
+    with allow(CompatRule.all_partial()):
+        assert pd.concat(columns).dtype == QuantityDtype("Hz")
+
+
+def test_a_column_does_not_mix_readings_and_differences():
+    reading, difference = Quantity(20, "degC"), Quantity(3, "delta_degC")
+    readings = QuantityArray._from_sequence([reading, None])
+    with pytest.raises(QuantityError):
+        readings[0] = difference
+    with pytest.raises(QuantityError):
+        readings.fillna(difference)
+    with pytest.raises(QuantityError):
+        QuantityArray._from_sequence([reading, difference])
+    columns = [pd.Series(QuantityArray._from_sequence([q])) for q in (reading, difference)]
+    assert list(pd.concat(columns)) == [reading, difference]
+    # A dtype asks for the conversion, as `to` does.
+    kelvins = pd.Series([Quantity(300, "K")], dtype="inchworm[degC]")
+    assert kelvins[0] == Quantity(300, "K").to("degC")
+
+
+def test_a_column_converts_to_other_dtypes():
+    column = pd.Series(lengths(500, np.nan))
+    kilometres = column.astype(QuantityDtype("km"))
+    assert kilometres.dtype == QuantityDtype("km") and kilometres[0] == Quantity(0.5, "km")
+    assert column.astype(object)[0] == Quantity(500, "m")
+    assert column.astype(str)[0] == "500 m"
+    with pytest.raises(UnitError):
+        column.astype(QuantityDtype("s"))
+    with pytest.raises(TypeError, match="would drop its unit"):
+        column.astype(float)
+
+
+def test_an_array_of_read_only_magnitudes_is_read_only():
+    values = np.array([1.0, 2.0])
+    values.flags.writeable = False
+    array = QuantityArray(Quantity(values, "m"))
+    for shared in [array, array[:1]]:
+        with pytest.raises(ValueError, match="read-only"):
+            shared[0] = Quantity(5, "m")
+    copied = array.copy()
+    copied[0] = Quantity(5, "m")
+    assert magnitudes(copied) == [5, 2]
+
+
+def test_a_read_only_array_shares_read_only_magnitudes():
+    values = np.array([1.0, 2.0])
+    array = QuantityArray(Quantity(values, "m"))
+    assert array.quantity.magnitude.flags.writeable
+    array._readonly = True
+    assert not array.quantity.magnitude.flags.writeable
+    for shared in [array, array[:1]]:
+        with pytest.raises(ValueError, match="read-only"):
+            shared[0] = Quantity(5, "m")
+    # Only this array is read-only, not the values it was made of.
+    assert values.flags.writeable
