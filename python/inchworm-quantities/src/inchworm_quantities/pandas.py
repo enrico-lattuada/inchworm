@@ -14,7 +14,13 @@ from typing import Any, Self, cast, overload
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-from pandas.api.extensions import ExtensionArray, ExtensionDtype, register_extension_dtype, take
+from pandas.api.extensions import (
+    ExtensionArray,
+    ExtensionDtype,
+    no_default,
+    register_extension_dtype,
+    take,
+)
 from pandas.api.indexers import check_array_indexer
 from pandas.api.typing.aliases import DtypeObj, ScalarIndexer, SequenceIndexer, TakeIndexer
 
@@ -267,4 +273,14 @@ class QuantityArray(ExtensionArray):
             raise ValueError("a column of quantities converts to an array only by copying")
         elements = np.fromiter(self.quantity, dtype=object, count=len(self))
         elements[self.isna()] = QuantityDtype.na_value
+        return elements
+
+    def to_numpy(
+        self, dtype: npt.DTypeLike | None = None, copy: bool = False, na_value: object = no_default
+    ) -> npt.NDArray[np.object_]:
+        """The quantities one by one, in an array of objects, with `na_value`, if given, for the
+        missing ones. The array is always new, whatever `copy` says."""
+        elements = self.__array__(dtype)
+        if na_value is not no_default:
+            elements[self.isna()] = na_value
         return elements
