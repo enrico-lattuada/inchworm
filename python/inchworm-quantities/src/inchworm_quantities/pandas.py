@@ -527,6 +527,29 @@ class QuantityArray(ExtensionArray):
         quantiles = pd.Series(self._magnitudes).quantile(qs, interpolation)
         return self._with_magnitudes(quantiles.to_numpy())
 
+    def _numbers(self) -> Any:
+        """The magnitudes as an array of floats of pandas, which computes on all groups at once.
+        `Any`, since the stubs do not have its methods."""
+        return pd.arrays.FloatingArray(values=self._magnitudes, mask=self.isna())
+
+    def _groupby_quantile(self, **kwargs: Any) -> Self:
+        quantiles = self._numbers()._groupby_quantile(**kwargs)
+        return self._with_magnitudes(quantiles.to_numpy(dtype=float, na_value=math.nan))
+
+    def _groupby_op(self, *, how: str, **kwargs: Any) -> Any:
+        """What the method `how` of a groupby gives, such as `sum`: a result for each group, or for
+        each row."""
+        if how in ("idxmin", "idxmax"):
+            return self._numbers()._groupby_op(how=how, **kwargs)
+        if how == "rank":
+            ranks = self._numbers()._groupby_op(how=how, **kwargs)
+            return ranks.to_numpy(dtype=float, na_value=math.nan)
+        if how not in _UNIT_RULES:
+            return super()._groupby_op(how=how, **kwargs)  # type: ignore[misc] # not in the stubs
+        unit = self._result_unit(how)
+        results = self._numbers()._groupby_op(how=how, **kwargs)
+        return type(self)(Quantity(results.to_numpy(dtype=float, na_value=math.nan), unit))
+
     @classmethod
     def _concat_same_type(cls, to_concat: Sequence[Self]) -> Self:
         """The rows of all arrays in one. pandas has converted them to one dtype before."""

@@ -739,3 +739,75 @@ def test_a_table_reduces_each_column_in_its_unit():
     table = pd.DataFrame({"length": series(1, 3), "time": series(2, 4, unit="s"), "count": [1, 2]})
     assert table.mean().tolist() == [Quantity(2, "m"), Quantity(3, "s"), 1.5]
     assert table[["length"]].var().dtype == QuantityDtype("m^2")
+
+
+def grouped(*magnitudes: float, unit: str = "m") -> Any:
+    """The quantities in two groups, `a` for the first three and `b` for the others."""
+    keys = ["a", "a", "a", "b", "b", "b"]
+    return pd.DataFrame({"key": keys, "value": series(*magnitudes, unit=unit)}).groupby("key")[
+        "value"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("method", "expected", "unit"),
+    [
+        ("sum", [9, 4], "m"),
+        ("mean", [3, 2], "m"),
+        ("median", [3, 2], "m"),
+        ("min", [1, 1], "m"),
+        ("max", [5, 3], "m"),
+        ("std", [2, 2**0.5], "m"),
+        ("var", [4, 2], "m^2"),
+        ("sem", [2 / 3**0.5, 1], "m"),
+        ("quantile", [3, 2], "m"),
+        ("first", [5, 1], "m"),
+    ],
+)
+def test_each_group_reduces_to_a_quantity(method: str, expected: list[float], unit: str):
+    result = getattr(grouped(5, 1, 3, np.nan, 1, 3), method)()
+    assert result.index.tolist() == ["a", "b"]
+    assert result.dtype == QuantityDtype(unit)
+    assert magnitudes(result.array) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("method", "expected"),
+    [
+        ("cumsum", [5, 6, 9, np.nan, 1, 4]),
+        ("cummin", [5, 1, 1, np.nan, 1, 1]),
+        ("cummax", [5, 5, 5, np.nan, 1, 3]),
+    ],
+)
+def test_running_results_start_again_in_each_group(method: str, expected: list[float]):
+    result = getattr(grouped(5, 1, 3, np.nan, 1, 3), method)()
+    assert result.dtype == QuantityDtype("m")
+    assert magnitudes(result.array) == pytest.approx(expected, nan_ok=True)
+
+
+def test_ranks_and_positions_in_a_group_are_numbers():
+    ranks = grouped(5, 1, 3, np.nan, 1, 3).rank()
+    assert ranks.dtype == float
+    assert ranks.tolist() == pytest.approx([3, 1, 2, np.nan, 1, 2], nan_ok=True)
+    assert grouped(5, 1, 3, np.nan, 1, 3).idxmax().tolist() == [0, 5]
+
+
+def test_a_group_without_values_has_a_missing_result():
+    empty = grouped(5, 1, 3, np.nan, np.nan, np.nan)
+    for method in ["mean", "std", "quantile"]:
+        assert getattr(empty, method)().isna().tolist() == [False, True]
+
+
+def test_groups_of_readings_have_a_mean_but_no_sum():
+    readings = grouped(20, 30, 40, 10, 10, 10, unit="degC")
+    assert readings.mean().tolist() == [Quantity(30, "degC"), Quantity(10, "degC")]
+    assert readings.std().tolist() == [Quantity(10, "K"), Quantity(0, "K")]
+    assert readings.cummin().dtype == QuantityDtype("degC")
+    with pytest.raises(QuantityError):
+        readings.sum()
+
+
+@pytest.mark.parametrize("method", ["prod", "cumprod", "any"])
+def test_groups_have_no_result_without_a_rule_for_the_unit(method: str):
+    with pytest.raises(TypeError, match=method):
+        getattr(grouped(1, 2, 3, 4, 5, 6), method)()
