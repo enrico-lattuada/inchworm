@@ -396,6 +396,92 @@ def test_powers_of_columns():
         areas**0.5
 
 
+@pytest.mark.parametrize(
+    ("comparison", "mirrored", "expected"),
+    [
+        (operator.eq, operator.eq, [False, True, False, False]),
+        (operator.ne, operator.ne, [True, False, True, True]),
+        (operator.lt, operator.gt, [True, False, False, False]),
+        (operator.le, operator.ge, [True, True, False, False]),
+        (operator.gt, operator.lt, [False, False, True, False]),
+        (operator.ge, operator.le, [False, True, True, False]),
+    ],
+)
+def test_columns_compare_in_physical_terms(
+    comparison: Callable[..., Any], mirrored: Callable[..., Any], expected: list[bool]
+):
+    column = series(999, 1000, 1001, np.nan)
+    kilometre = Quantity(1, "km")
+    others = [kilometre, series(1, 1, 1, 1, unit="km"), lengths(1000, 1000, 1000, 1000)]
+    for other in others:
+        assert list(comparison(column, other)) == expected
+    assert list(mirrored(kilometre, column)) == expected
+
+
+def test_readings_compare_across_units():
+    readings = series(20, 30, unit="degC")
+    assert list(readings < Quantity(80, "degF")) == [True, False]
+    difference = Quantity(300, "K")
+    assert list(readings == difference) == [False, False]
+    with pytest.raises(QuantityError, match="a reading and a difference"):
+        _ = readings < difference
+
+
+def test_ratios_compare_with_numbers():
+    ratios = series(50, 150, unit="%")
+    assert list(ratios < 1) == [True, False]
+    assert list(ratios == np.array([0.5, 1.0])) == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("other", "error", "message"),
+    [
+        (Quantity(1, "s"), UnitError, "cannot convert"),
+        (1.0, UnitError, "cannot convert"),
+        ("a", TypeError, "does not compare with 'a'"),
+        (pd.Series(["a", "b"]), TypeError, "dtype"),
+    ],
+)
+def test_what_does_not_compare_is_unequal_and_has_no_order(
+    other: object, error: type[Exception], message: str
+):
+    column = series(1, 2)
+    assert list(column == other) == [False, False]
+    assert list(column != other) == [True, True]
+    with pytest.raises(error, match=message):
+        _ = column < other
+
+
+@pytest.mark.parametrize("missing", [None, np.nan, pd.NA])
+def test_nothing_is_equal_to_a_missing_value(missing: object):
+    column = series(1, np.nan)
+    assert list(column == missing) == list(column < missing) == [False, False]
+    assert list(column != missing) == [True, True]
+
+
+def test_quantities_without_a_common_unit_are_not_silently_unequal():
+    kilometres = [Quantity(1, "km"), Quantity(2, "km")]
+    for comparison in (operator.eq, operator.ne):
+        with pytest.raises(TypeError, match="dtype object"):
+            comparison(series(1000, 2000), pd.Series(kilometres))
+        with pytest.raises(TypeError, match="does not compare"):
+            comparison(lengths(1000, 2000), kilometres)
+
+
+def test_only_columns_of_one_length_compare():
+    for comparison in (operator.eq, operator.lt):
+        with pytest.raises(ValueError, match="3 and 1 rows"):
+            comparison(lengths(1, 2, 3), lengths(1))
+
+
+def test_comparisons_select_rows():
+    column = series(500, 2000, np.nan)
+    assert magnitudes(column[column > Quantity(1, "km")].array) == [2000]
+    assert list(column.between(Quantity(0, "km"), Quantity(1, "km"))) == [True, False, False]
+    assert Quantity(2, "km") in column.array
+    assert Quantity(2, "s") not in column.array
+
+
 def test_columns_are_aligned_by_their_labels():
     left, right = series(1, 2), series(10, 20)
     left.index, right.index = ["a", "b"], ["b", "c"]

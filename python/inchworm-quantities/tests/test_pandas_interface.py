@@ -1,5 +1,6 @@
 """pandas' own tests for extension arrays, run on columns of quantities."""
 
+import operator
 from collections.abc import Callable
 
 import numpy as np
@@ -27,11 +28,6 @@ from inchworm_quantities.pandas import QuantityArray, QuantityDtype
 # Tests of pandas that fail until columns support what they use, by how their names start. One that
 # starts to pass fails the run, as a reminder to remove it from here.
 WAITING = {
-    "test_contains": "comparing columns",
-    "test_setitem_mask_boolean_array_with_na": "comparing columns",
-    "test_setitem_2d_values": "comparing columns",
-    "test_direct_arith_with_ndframe_returns_not_implemented[__eq__": "comparing columns",
-    "test_direct_arith_with_ndframe_returns_not_implemented[__ne__": "comparing columns",
     "test_loc_setitem_with_expansion_retains_ea_dtype": "finding unique values",
     "test_merge_on_extension_array": "finding unique values",
     "test_merge_on_extension_array_duplicates": "finding unique values",
@@ -155,6 +151,14 @@ class TestArithmeticOps(base.BaseArithmeticOpsTests):
         # pandas leaves results in another unit, such as m^2, in a column of objects.
         first = np.asarray(pointwise_result).flat[0]
         return pointwise_result.astype(QuantityDtype(first.unit))
+
+
+class TestComparisonOps(base.BaseComparisonOpsTests):
+    @pytest.fixture(params=[operator.eq, operator.ne])
+    def comparison_op(self, request: pytest.FixtureRequest):
+        """Only these: pandas compares the results with those of single quantities, which have no
+        `<`."""
+        return request.param
 
 
 class TestUnaryOps(base.BaseUnaryOpsTests):

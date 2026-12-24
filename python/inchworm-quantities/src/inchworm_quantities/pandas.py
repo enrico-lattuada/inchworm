@@ -10,7 +10,7 @@ import operator
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from fractions import Fraction
-from numbers import Real
+from numbers import Number, Real
 from typing import Any, Self, TypeAlias, cast, overload
 
 import numpy as np
@@ -27,8 +27,8 @@ from pandas.api.indexers import check_array_indexer
 from pandas.api.types import is_numeric_dtype
 from pandas.api.typing.aliases import DtypeObj, ScalarIndexer, SequenceIndexer, TakeIndexer
 
-from inchworm_quantities import Quantity
-from inchworm_units import Unit, get_default_registry
+from inchworm_quantities import Quantity, QuantityError
+from inchworm_units import Unit, UnitError, get_default_registry
 
 _DTYPE_NAME = re.compile(r"inchworm\[(.*)\]")
 
@@ -146,6 +146,8 @@ _Exponent: TypeAlias = (
     Quantity | float | Fraction | ExtensionArray | npt.NDArray[Any] | np.number[Any]
 )
 """What a column can be raised to, and what can be raised to a column."""
+_Comparand: TypeAlias = _Addend | ExtensionArray | npt.NDArray[Any] | np.number[Any]
+"""What a column can be ordered against."""
 
 _LABELLED = (pd.Series, pd.Index, pd.DataFrame)
 """What pandas unpacks by itself, to call the operators and functions of the arrays inside."""
@@ -320,6 +322,45 @@ class QuantityArray(ExtensionArray):
         # Multiplying by a unit gives a quantity that shares its magnitudes.
         shared = np.may_share_memory(result.magnitude, self._magnitudes)
         return type(self)(result, copy=shared)
+
+    def _compare(self, comparison: np.ufunc, other: object) -> npt.NDArray[np.bool]:
+        """The result of `comparison` on whole columns at once, in physical terms. A missing value
+        compares as NaN."""
+        if isinstance(other, _LABELLED):
+            return NotImplemented  # type: ignore[no-any-return] # tells Python to ask `other`
+        operand: Any = _operand(self._addend(other), len(self))
+        if not isinstance(operand, (Quantity, Number, np.ndarray)):
+            raise TypeError(f"a column of quantities does not compare with {other!r}")
+        quantity: Any = self.quantity
+        results: npt.NDArray[np.bool] = comparison(quantity, operand)
+        return results
+
+    def __lt__(self, other: _Comparand, /) -> npt.NDArray[np.bool]:
+        return self._compare(np.less, other)
+
+    def __le__(self, other: _Comparand, /) -> npt.NDArray[np.bool]:
+        return self._compare(np.less_equal, other)
+
+    def __gt__(self, other: _Comparand, /) -> npt.NDArray[np.bool]:
+        return self._compare(np.greater, other)
+
+    def __ge__(self, other: _Comparand, /) -> npt.NDArray[np.bool]:
+        return self._compare(np.greater_equal, other)
+
+    def __eq__(self, other: object, /) -> npt.NDArray[np.bool]:  # type: ignore[override]
+        """Whether each quantity is physically equal to `other`: `1 km` is equal to `1000 m`, unlike
+        with `==` on two quantities. `False` for what does not compare, such as another kind."""
+        try:
+            return self._compare(np.equal, other)
+        except (QuantityError, UnitError, TypeError):
+            # These may hold quantities that are equal.
+            if isinstance(other, list) or getattr(other, "dtype", None) == object:
+                raise
+            return np.zeros(len(self), dtype=np.bool)
+
+    def __ne__(self, other: object, /) -> npt.NDArray[np.bool]:  # type: ignore[override]
+        equal = self.__eq__(other)
+        return equal if equal is NotImplemented else ~equal
 
     def __array_ufunc__(self, ufunc: np.ufunc, method: str, *inputs: Any, **kwargs: Any) -> Any:
         """NumPy's function on whole columns at once, by its rules for quantities."""
