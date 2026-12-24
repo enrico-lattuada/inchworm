@@ -385,6 +385,17 @@ def test_a_column_can_be_on_the_right(
     np.testing.assert_allclose(magnitudes(operation(other, lengths(1, 2))), expected)
 
 
+def test_powers_of_columns():
+    areas = series(4, 9, unit="m^2")
+    power: Any = np.power  # Its stubs do not know that it takes quantities.
+    for sides in (areas ** Fraction(1, 2), power(areas, Fraction(1, 2))):
+        assert sides.dtype == QuantityDtype("m") and magnitudes(sides.array) == [2, 3]
+    decay = 0.5 ** (series(1, 2, unit="h") / Quantity(60, "min"))
+    assert decay.dtype == QuantityDtype("1") and magnitudes(decay.array) == [0.5, 0.25]
+    with pytest.raises(ValueError, match="exact scalar exponent"):
+        areas**0.5
+
+
 def test_columns_are_aligned_by_their_labels():
     left, right = series(1, 2), series(10, 20)
     left.index, right.index = ["a", "b"], ["b", "c"]

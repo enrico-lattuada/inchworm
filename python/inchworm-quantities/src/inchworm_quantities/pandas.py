@@ -9,6 +9,7 @@ import math
 import operator
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from fractions import Fraction
 from numbers import Real
 from typing import Any, Self, TypeAlias, cast, overload
 
@@ -141,6 +142,10 @@ _Addend: TypeAlias = Quantity | float | None
 """What a column can add or subtract, besides another column."""
 _Factor: TypeAlias = _Addend | Unit | ExtensionArray | npt.NDArray[Any] | np.number[Any]
 """What a column can multiply or divide by, besides another column."""
+_Exponent: TypeAlias = (
+    Quantity | float | Fraction | ExtensionArray | npt.NDArray[Any] | np.number[Any]
+)
+"""What a column can be raised to, and what can be raised to a column."""
 
 _LABELLED = (pd.Series, pd.Index, pd.DataFrame)
 """What pandas unpacks by itself, to call the operators and functions of the arrays inside."""
@@ -288,14 +293,20 @@ class QuantityArray(ExtensionArray):
     def __rtruediv__(self, other: _Factor, /) -> Self:
         return self._operate(operator.truediv, other, self)
 
+    def __pow__(self, exponent: _Exponent, /) -> Self:
+        return self._operate(operator.pow, self, exponent)
+
+    def __rpow__(self, base: _Exponent, /) -> Self:
+        return self._operate(operator.pow, base, self)
+
     def __neg__(self) -> Self:
         return self._operate(operator.neg, self)
 
     def __pos__(self) -> Self:
-        return self._operate(np.positive, self)
+        return self._operate(operator.pos, self)
 
     def __abs__(self) -> Self:
-        return self._operate(np.absolute, self)
+        return self._operate(operator.abs, self)
 
     def _addend(self, other: object) -> object:
         """`other`, to add or subtract. A missing value has no unit, so it takes the column's."""

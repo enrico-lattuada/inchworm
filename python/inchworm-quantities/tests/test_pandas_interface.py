@@ -21,7 +21,7 @@ from pandas.tests.extension.conftest import (  # noqa: F401
     use_numpy,
 )
 
-from inchworm_quantities import Quantity
+from inchworm_quantities import Quantity, UnitError
 from inchworm_quantities.pandas import QuantityArray, QuantityDtype
 
 # Tests of pandas that fail until columns support what they use, by how their names start. One that
@@ -144,8 +144,12 @@ class TestIndex(base.BaseIndexTests):
 class TestArithmeticOps(base.BaseArithmeticOpsTests):
     def _get_expected_exception(self, op_name: str, obj: object, other: object):
         # Quantities have no other operators, and a column of objects does not name its unit.
-        supported = op_name.strip("_").removeprefix("r") in {"add", "sub", "mul", "truediv"}
-        return None if supported and getattr(other, "dtype", None) != object else TypeError
+        operator = op_name.strip("_").removeprefix("r")
+        if getattr(other, "dtype", None) == object:
+            return TypeError
+        if operator == "pow":
+            return UnitError  # An exponent has no dimension.
+        return None if operator in {"add", "sub", "mul", "truediv"} else TypeError
 
     def _cast_pointwise_result(self, op_name: str, obj, other, pointwise_result):
         # pandas leaves results in another unit, such as m^2, in a column of objects.
