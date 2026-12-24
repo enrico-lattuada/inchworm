@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 # Fixtures that the tests of pandas ask for by name.
-from pandas.conftest import using_nan_is_na  # noqa: F401
+from pandas.conftest import all_arithmetic_operators, using_nan_is_na  # noqa: F401
 from pandas.tests.extension import base
 from pandas.tests.extension.conftest import (  # noqa: F401
     all_data,
@@ -24,12 +24,14 @@ from pandas.tests.extension.conftest import (  # noqa: F401
 from inchworm_quantities import Quantity
 from inchworm_quantities.pandas import QuantityArray, QuantityDtype
 
-# Tests of pandas that fail until columns support what they use. One that starts to pass fails the
-# run, as a reminder to remove it from here.
+# Tests of pandas that fail until columns support what they use, by how their names start. One that
+# starts to pass fails the run, as a reminder to remove it from here.
 WAITING = {
     "test_contains": "comparing columns",
     "test_setitem_mask_boolean_array_with_na": "comparing columns",
     "test_setitem_2d_values": "comparing columns",
+    "test_direct_arith_with_ndframe_returns_not_implemented[__eq__": "comparing columns",
+    "test_direct_arith_with_ndframe_returns_not_implemented[__ne__": "comparing columns",
     "test_loc_setitem_with_expansion_retains_ea_dtype": "finding unique values",
     "test_merge_on_extension_array": "finding unique values",
     "test_merge_on_extension_array_duplicates": "finding unique values",
@@ -38,9 +40,9 @@ WAITING = {
 
 @pytest.fixture(autouse=True)
 def expect_failure_while_waiting(request: pytest.FixtureRequest):
-    feature = WAITING.get(request.node.originalname)
-    if feature is not None:
-        request.node.add_marker(pytest.mark.xfail(reason=f"needs {feature}", strict=True))
+    for name, feature in WAITING.items():
+        if request.node.name.startswith(name):
+            request.node.add_marker(pytest.mark.xfail(reason=f"needs {feature}", strict=True))
 
 
 def metres(*magnitudes: float) -> QuantityArray:
@@ -80,6 +82,12 @@ def data_missing_for_sorting() -> QuantityArray:
 def data_for_grouping() -> QuantityArray:
     """`[B, B, missing, missing, A, A, B, C]`, where `A < B < C`."""
     return metres(2, 2, np.nan, np.nan, 1, 1, 2, 3)
+
+
+@pytest.fixture
+def data_for_twos() -> QuantityArray:
+    """Ten twos."""
+    return metres(*[2] * 10)
 
 
 @pytest.fixture
@@ -130,4 +138,20 @@ class TestReshaping(base.BaseReshapingTests):
 
 
 class TestIndex(base.BaseIndexTests):
+    pass
+
+
+class TestArithmeticOps(base.BaseArithmeticOpsTests):
+    def _get_expected_exception(self, op_name: str, obj: object, other: object):
+        # Quantities have no other operators, and a column of objects does not name its unit.
+        supported = op_name.strip("_").removeprefix("r") in {"add", "sub", "mul", "truediv"}
+        return None if supported and getattr(other, "dtype", None) != object else TypeError
+
+    def _cast_pointwise_result(self, op_name: str, obj, other, pointwise_result):
+        # pandas leaves results in another unit, such as m^2, in a column of objects.
+        first = np.asarray(pointwise_result).flat[0]
+        return pointwise_result.astype(QuantityDtype(first.unit))
+
+
+class TestUnaryOps(base.BaseUnaryOpsTests):
     pass

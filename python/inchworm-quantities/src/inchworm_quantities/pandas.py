@@ -6,10 +6,11 @@ Importing this module registers the dtype with pandas.
 
 import builtins
 import math
+import operator
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from numbers import Real
-from typing import Any, Self, cast, overload
+from typing import Any, Self, TypeAlias, cast, overload
 
 import numpy as np
 import numpy.typing as npt
@@ -22,6 +23,7 @@ from pandas.api.extensions import (
     take,
 )
 from pandas.api.indexers import check_array_indexer
+from pandas.api.types import is_numeric_dtype
 from pandas.api.typing.aliases import DtypeObj, ScalarIndexer, SequenceIndexer, TakeIndexer
 
 from inchworm_quantities import Quantity
@@ -135,6 +137,42 @@ def _gather(scalars: Iterable[object], unit: Unit | None) -> Quantity:
     return Quantity(np.array(magnitudes, dtype=float), unit)
 
 
+_Addend: TypeAlias = Quantity | float | None
+"""What a column can add or subtract, besides another column."""
+_Factor: TypeAlias = _Addend | Unit | ExtensionArray | npt.NDArray[Any] | np.number[Any]
+"""What a column can multiply or divide by, besides another column."""
+
+_LABELLED = (pd.Series, pd.Index, pd.DataFrame)
+"""What pandas unpacks by itself, to call the operators and functions of the arrays inside."""
+
+
+def _operand(operand: object, length: int) -> object:
+    """`operand`, as an operator or function on a column of `length` rows takes it: one quantity for
+    a whole column, and an array of floats for a column of numbers."""
+    if isinstance(operand, QuantityArray):
+        operand = operand.quantity
+    elif isinstance(operand, (ExtensionArray, np.ndarray)):
+        if not is_numeric_dtype(operand.dtype):
+            raise TypeError(
+                "a column of quantities combines with quantities and numbers, not with a column of "
+                f"dtype {operand.dtype}"
+            )
+        if isinstance(operand, ExtensionArray):
+            operand = operand.to_numpy(dtype=float, na_value=math.nan)
+    # NumPy would repeat a single row.
+    if isinstance(operand, (Quantity, np.ndarray)) and operand.ndim > 0 and len(operand) != length:
+        raise ValueError(f"cannot combine columns of {length} and {len(operand)} rows")
+    return math.nan if _is_missing(operand) else operand
+
+
+def _column(result: object) -> object:
+    """What a NumPy function on columns returns for `result`: a column for a quantity with one
+    axis."""
+    if not isinstance(result, Quantity):
+        return result
+    return _element(result) if result.ndim == 0 else QuantityArray(result)
+
+
 class QuantityArray(ExtensionArray):
     """The values of a column of quantities: a float magnitude for each row, all in one unit. A
     missing value is stored as NaN, and reads as `nan`."""
@@ -225,6 +263,62 @@ class QuantityArray(ExtensionArray):
 
     def __iter__(self) -> Iterator[Quantity | float]:
         return map(_element, self.quantity)
+
+    def __add__(self, other: Self | _Addend, /) -> Self:
+        return self._operate(operator.add, self, self._addend(other))
+
+    def __radd__(self, other: Self | _Addend, /) -> Self:
+        return self._operate(operator.add, self._addend(other), self)
+
+    def __sub__(self, other: Self | _Addend, /) -> Self:
+        return self._operate(operator.sub, self, self._addend(other))
+
+    def __rsub__(self, other: Self | _Addend, /) -> Self:
+        return self._operate(operator.sub, self._addend(other), self)
+
+    def __mul__(self, other: _Factor, /) -> Self:
+        return self._operate(operator.mul, self, other)
+
+    def __rmul__(self, other: _Factor, /) -> Self:
+        return self._operate(operator.mul, other, self)
+
+    def __truediv__(self, other: _Factor, /) -> Self:
+        return self._operate(operator.truediv, self, other)
+
+    def __rtruediv__(self, other: _Factor, /) -> Self:
+        return self._operate(operator.truediv, other, self)
+
+    def __neg__(self) -> Self:
+        return self._operate(operator.neg, self)
+
+    def __pos__(self) -> Self:
+        return self._operate(np.positive, self)
+
+    def __abs__(self) -> Self:
+        return self._operate(np.absolute, self)
+
+    def _addend(self, other: object) -> object:
+        """`other`, to add or subtract. A missing value has no unit, so it takes the column's."""
+        return Quantity(math.nan, self._unit) if _is_missing(other) else other
+
+    def _operate(self, operation: Callable[..., Any], *operands: object) -> Self:
+        """The column of the results of `operation` on whole columns at once."""
+        if any(isinstance(operand, _LABELLED) for operand in operands):
+            return NotImplemented  # type: ignore[no-any-return] # tells Python to ask `operand`
+        result = operation(*[_operand(operand, len(self)) for operand in operands])
+        # Multiplying by a unit gives a quantity that shares its magnitudes.
+        shared = np.may_share_memory(result.magnitude, self._magnitudes)
+        return type(self)(result, copy=shared)
+
+    def __array_ufunc__(self, ufunc: np.ufunc, method: str, *inputs: Any, **kwargs: Any) -> Any:
+        """NumPy's function on whole columns at once, by its rules for quantities."""
+        # A column can also be somewhere else, such as in `out`, which quantities don't support.
+        if any(isinstance(value, _LABELLED) for value in inputs) or not any(
+            value is self for value in inputs
+        ):
+            return NotImplemented
+        result = getattr(ufunc, method)(*[_operand(value, len(self)) for value in inputs], **kwargs)
+        return tuple(map(_column, result)) if isinstance(result, tuple) else _column(result)
 
     def isna(self) -> npt.NDArray[np.bool]:
         return np.isnan(self._magnitudes)

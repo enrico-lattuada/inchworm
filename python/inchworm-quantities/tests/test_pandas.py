@@ -1,7 +1,10 @@
 """Columns of quantities in pandas."""
 
+import operator
 import pickle
+from collections.abc import Callable
 from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -331,3 +334,138 @@ def test_values_that_cannot_join_are_not_inserted(value: object):
         readings.insert(0, value)
     with pytest.raises((TypeError, QuantityError)):
         readings.shift(1, value)
+
+
+def series(*magnitudes: float, unit: str = "m") -> Any:
+    """A Series of quantities. `Any`, since the stubs of pandas do not know that its operators take
+    quantities."""
+    return pd.Series(QuantityArray(Quantity(np.array(magnitudes, dtype=float), unit)))
+
+
+@pytest.mark.parametrize(
+    ("operation", "other", "unit", "expected"),
+    [
+        (operator.add, series(1000, 2000), "m", [1001, 2002]),
+        (operator.add, Quantity(1, "km"), "m", [1001, 1002]),
+        (operator.sub, Quantity(1, "km"), "m", [-999, -998]),
+        (operator.mul, Quantity(3, "N"), "m*N", [3, 6]),
+        (operator.mul, get_default_registry().parse("s"), "m*s", [1, 2]),
+        (operator.mul, 2, "m", [2, 4]),
+        (operator.mul, np.array([3.0, 4.0]), "m", [3, 8]),
+        (operator.mul, pd.Series([3, None], dtype="Int64"), "m", [3, np.nan]),
+        (operator.truediv, Quantity(2, "s"), "m/s", [0.5, 1]),
+        (operator.truediv, series(1, 4), "1", [1, 0.5]),
+    ],
+)
+def test_a_column_computes_with_units(
+    operation: Callable[..., Any], other: object, unit: str, expected: list[float]
+):
+    result = operation(series(1, 2), other)
+    assert result.dtype == QuantityDtype(unit)
+    np.testing.assert_array_equal(magnitudes(result.array), expected)
+
+
+@pytest.mark.parametrize(
+    ("operation", "other", "unit", "expected"),
+    [
+        (operator.add, Quantity(1, "km"), "km", [1.001, 1.002]),
+        (operator.sub, Quantity(3, "m"), "m", [2, 1]),
+        (operator.mul, 2, "m", [2, 4]),
+        (operator.mul, np.array([3.0, 4.0]), "m", [3, 8]),
+        (operator.truediv, Quantity(2, "m^2"), "m", [2, 1]),
+        (operator.truediv, np.array([3.0, 4.0]), "1/m", [3, 2]),
+    ],
+)
+def test_a_column_can_be_on_the_right(
+    operation: Callable[..., Any], other: object, unit: str, expected: list[float]
+):
+    result = operation(other, series(1, 2))
+    assert result.dtype == QuantityDtype(unit)
+    np.testing.assert_allclose(magnitudes(result.array), expected)
+    np.testing.assert_allclose(magnitudes(operation(other, lengths(1, 2))), expected)
+
+
+def test_columns_are_aligned_by_their_labels():
+    left, right = series(1, 2), series(10, 20)
+    left.index, right.index = ["a", "b"], ["b", "c"]
+    np.testing.assert_array_equal(magnitudes((left + right).array), [np.nan, 12, np.nan])
+
+
+@pytest.mark.parametrize("missing", [None, np.nan, pd.NA])
+def test_a_missing_operand_gives_missing_results(missing: Any):
+    column = series(1, 2)
+    for result in (column + missing, missing - column, column * missing, missing * column):
+        assert result.dtype == QuantityDtype("m") and result.isna().all()
+
+
+def test_columns_of_readings_subtract_to_differences():
+    readings = series(20, 30, unit="degC")
+    assert (readings - readings).dtype == QuantityDtype("K")
+    assert magnitudes((readings - Quantity(20, "degC")).array) == [0, 10]
+    with pytest.raises(QuantityError, match="two readings"):
+        readings + readings
+
+
+@pytest.mark.parametrize(
+    ("other", "error", "message"),
+    [
+        (2.0, TypeError, "unsupported operand"),
+        (Quantity(1, "s"), UnitError, "cannot convert"),
+        (pd.Series([Quantity(1, "m"), Quantity(2, "m")]), TypeError, "dtype object"),
+        (np.array([1, 2], dtype="timedelta64[s]"), TypeError, "dtype timedelta64"),
+        (pd.Series(["a", "b"], dtype="category"), TypeError, "dtype category"),
+    ],
+)
+def test_a_column_adds_only_quantities_of_its_kind(
+    other: object, error: type[Exception], message: str
+):
+    with pytest.raises(error, match=message):
+        series(1, 2) + other
+
+
+@pytest.mark.parametrize("other", [np.array([3.0]), lengths(3), Quantity(np.array([3.0]), "m")])
+def test_a_single_row_is_not_repeated(other: Any):
+    with pytest.raises(ValueError, match="rows"):
+        lengths(1, 2) * other
+    with pytest.raises(ValueError, match="rows"):
+        other * lengths(1, 2)
+
+
+def test_results_do_not_share_the_magnitudes_of_the_column():
+    array = lengths(1, 2)
+    for result in (array * get_default_registry().parse("s"), +array):
+        result[0] = Quantity(9, result.dtype.unit)
+    assert magnitudes(array) == [1, 2]
+
+
+def test_a_column_changes_sign():
+    signed = series(-1, 2)
+    assert magnitudes((-signed).array) == [1, -2]
+    assert magnitudes((+signed).array) == [-1, 2]
+    assert magnitudes(abs(signed).array) == magnitudes(abs(signed.array)) == [1, 2]
+
+
+def test_numpy_functions_take_columns():
+    areas = series(4, 9, unit="m^2")
+    sides = np.sqrt(areas)
+    assert sides.dtype == QuantityDtype("m") and magnitudes(sides.array) == [2, 3]
+    ratios = np.log10(areas / Quantity(4, "m^2"))
+    assert ratios.dtype == float and ratios[0] == 0
+    divide: Any = np.divmod  # Its stubs do not know that it takes quantities.
+    quotients, remainders = divide(areas.array, Quantity(5, "m^2"))
+    assert list(quotients) == [0, 1] and magnitudes(remainders) == [4, 4]
+    assert isinstance(np.hypot(areas.array, areas), pd.Series)
+    with pytest.raises(UnitError):
+        np.exp(areas)
+
+
+def test_numpy_reductions_give_an_element():
+    add: Any = np.add  # Its stubs do not know that it takes quantities.
+    assert add.reduce(series(4, 9).array) == Quantity(13.0, "m")
+    assert isinstance(add.reduce(series(4, np.nan).array), float)
+
+
+@pytest.mark.parametrize("values", [series(1, 2).array, np.ones(2)])
+def test_numpy_functions_do_not_write_to_columns(values: Any):
+    with pytest.raises(TypeError):
+        np.add(values, values, out=series(0, 0).array)
