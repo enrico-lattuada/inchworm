@@ -11,7 +11,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from fractions import Fraction
 from numbers import Number, Real
-from typing import Any, Self, TypeAlias, cast, overload
+from typing import Any, Literal, Self, TypeAlias, cast, overload
 
 import numpy as np
 import numpy.typing as npt
@@ -109,6 +109,22 @@ def _join(quantity: Quantity, unit: Unit) -> Quantity:
     # Its stubs do not know that they take quantities, hence `Any`.
     choices: list[Any] = [Quantity(0.0, unit), quantity]
     return cast(Quantity, np.where(False, *choices))
+
+
+def _equal_magnitudes(value: object, unit: Unit) -> npt.NDArray[np.float64]:
+    """The magnitudes that quantities in `unit` equal to `value` have: none if it does not compare
+    with them, and NaN if it is missing."""
+    if _is_missing(value):
+        return np.array([math.nan])
+    if isinstance(value, (float, int, Real)):
+        value = Quantity(value, "1")
+    if not isinstance(value, Quantity):
+        return np.array([])
+    try:
+        magnitudes: npt.NDArray[np.float64] = np.atleast_1d(_join(value, unit).magnitude)
+        return magnitudes
+    except (QuantityError, UnitError):
+        return np.array([])
 
 
 def _magnitude(scalar: object, unit: Unit, *, stated: bool) -> float:
@@ -252,21 +268,24 @@ class QuantityArray(ExtensionArray):
         selected = self.quantity[check_array_indexer(self, key)]
         return _element(selected) if selected.ndim == 0 else type(self)(selected)
 
+    def _joined(self, value: object) -> float | list[float] | npt.NDArray[np.float64]:
+        """The magnitudes of `value` in the unit of the column: a quantity, a missing value, or
+        several of them. A plain number is refused, since it does not say its unit."""
+        if isinstance(value, QuantityArray):
+            value = value.quantity
+        if isinstance(value, Quantity):
+            magnitudes: float | npt.NDArray[np.float64] = _join(value, self._unit).magnitude
+            return magnitudes
+        if isinstance(value, Iterable) and not isinstance(value, str):
+            return [_magnitude(scalar, self._unit, stated=False) for scalar in value]
+        return _magnitude(value, self._unit, stated=False)
+
     def __setitem__(self, key: ScalarIndexer | SequenceIndexer, value: object, /) -> None:
         """Stores `value` in the unit of the column: a quantity, a missing value, or several of
         them. A plain number is refused, since it does not say its unit."""
         if self._readonly:
             raise ValueError("Cannot modify read-only array")
-        if isinstance(value, QuantityArray):
-            value = value.quantity
-        magnitudes: float | list[float]
-        if isinstance(value, Quantity):
-            magnitudes = _join(value, self._unit).magnitude
-        elif isinstance(value, Iterable) and not isinstance(value, str):
-            magnitudes = [_magnitude(scalar, self._unit, stated=False) for scalar in value]
-        else:
-            magnitudes = _magnitude(value, self._unit, stated=False)
-        self._magnitudes[check_array_indexer(self, key)] = magnitudes
+        self._magnitudes[check_array_indexer(self, key)] = self._joined(value)
 
     def __iter__(self) -> Iterator[Quantity | float]:
         return map(_element, self.quantity)
@@ -399,6 +418,57 @@ class QuantityArray(ExtensionArray):
         """The elements moved by `periods` positions, with `fill_value` in the freed ones."""
         value = self._from_scalars([fill_value], dtype=self.dtype)[0]
         return super().shift(periods, value)
+
+    def _values_for_factorize(self) -> tuple[npt.NDArray[np.float64], float]:
+        # Magnitudes in one unit are equal, and in order, when the quantities are. So pandas finds and
+        # sorts the values of a column by them.
+        return self._magnitudes, QuantityDtype.na_value
+
+    @classmethod
+    def _from_factorized(cls, values: npt.NDArray[np.float64], original: Self) -> Self:
+        return original._with_magnitudes(values)
+
+    def _values_for_argsort(self) -> npt.NDArray[np.float64]:
+        return self._magnitudes
+
+    def _with_magnitudes(self, magnitudes: npt.NDArray[np.floating]) -> Self:
+        """A column of `magnitudes` in the unit of this one."""
+        return type(self)(Quantity(magnitudes, self._unit))
+
+    def unique(self) -> Self:
+        """The different quantities in the order they first appear. All missing values count as
+        one."""
+        return self._with_magnitudes(pd.unique(self._magnitudes))
+
+    def duplicated(self, keep: Literal["first", "last", False] = "first") -> npt.NDArray[np.bool]:
+        """Whether each quantity appears more than once, except in the row to `keep`."""
+        return pd.Series(self._magnitudes).duplicated(keep).to_numpy()
+
+    def value_counts(self, dropna: bool = True) -> "pd.Series[int]":
+        """How many times each quantity appears, with the quantities as the index."""
+        counts = pd.Series(self._magnitudes).value_counts(sort=False, dropna=dropna)
+        counts.index = pd.Index(self._with_magnitudes(counts.index.to_numpy()))
+        return counts
+
+    def _mode(self, dropna: bool = True) -> Self:
+        return self._with_magnitudes(pd.Series(self._magnitudes).mode(dropna).to_numpy())
+
+    def isin(self, values: Iterable[object]) -> npt.NDArray[np.bool]:
+        """Whether each quantity is equal to one of `values`, as with `==`. A missing value is, if
+        one of them is missing too."""
+        if isinstance(values, QuantityArray):
+            values = [values.quantity]
+        equal = [_equal_magnitudes(value, self._unit) for value in values]
+        return pd.Series(self._magnitudes).isin(np.concatenate([[], *equal])).to_numpy()
+
+    def searchsorted(  # type: ignore[override]  # pandas has one signature per kind of value.
+        self,
+        value: object,
+        side: Literal["left", "right"] = "left",
+        sorter: npt.NDArray[np.intp] | None = None,
+    ) -> npt.NDArray[np.intp] | np.intp:
+        """The positions where `value`, one quantity or several, keeps the column in order."""
+        return np.searchsorted(self._magnitudes, self._joined(value), side=side, sorter=sorter)
 
     @classmethod
     def _concat_same_type(cls, to_concat: Sequence[Self]) -> Self:

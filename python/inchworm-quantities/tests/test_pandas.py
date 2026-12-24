@@ -566,3 +566,105 @@ def test_numpy_reductions_give_an_element():
 def test_numpy_functions_do_not_write_to_columns(values: Any):
     with pytest.raises(TypeError):
         np.add(values, values, out=series(0, 0).array)
+
+
+def test_the_different_quantities_of_a_column():
+    column = series(2, np.nan, 1, 2, np.nan)
+    assert magnitudes(column.unique()) == pytest.approx([2, np.nan, 1], nan_ok=True)
+    assert column.nunique() == 2
+    assert column.duplicated().tolist() == [False, False, False, True, True]
+    assert column.duplicated(keep="last").tolist() == [True, True, False, False, False]
+    assert column.drop_duplicates(keep=False).tolist() == [Quantity(1, "m")]
+
+
+def test_the_different_quantities_do_not_share_the_magnitudes_of_the_column():
+    column = series(1, 2)
+    different = column.unique()
+    different[0] = Quantity(5, "m")
+    assert column.tolist() == [Quantity(1, "m"), Quantity(2, "m")]
+
+
+def test_quantities_are_counted():
+    column = series(2, np.nan, 1, 2)
+    counts = column.value_counts()
+    assert counts.index.dtype == QuantityDtype("m")
+    assert dict(zip(counts.index.array.quantity.magnitude, counts, strict=True)) == {2: 2, 1: 1}
+    assert column.value_counts(dropna=False).tolist() == [2, 1, 1]
+    assert column.mode().tolist() == [Quantity(2, "m")]
+    assert series(np.nan, np.nan, 1).mode(dropna=False).isna().tolist() == [True]
+
+
+def test_a_column_is_sorted_with_missing_values_last():
+    column = series(2, np.nan, 10, 1)
+    assert column.sort_values().index.tolist() == [3, 0, 2, 1]
+    assert column.sort_values(ascending=False).index.tolist() == [2, 0, 3, 1]
+    assert column.rank().tolist() == pytest.approx([2, np.nan, 3, 1], nan_ok=True)
+    assert (column.idxmin(), column.idxmax()) == (3, 2)
+    assert series(2, 10).is_monotonic_increasing
+
+
+@pytest.mark.parametrize(
+    ("value", "position"),
+    [
+        (Quantity(2, "m"), 1),
+        (Quantity(0.002, "km"), 1),
+        (Quantity(np.array([0.0, 0.01]), "km"), [0, 3]),
+        ([Quantity(3, "m"), None], [2, 3]),
+        (series(1, 2, unit="km"), [3, 3]),
+    ],
+)
+def test_the_position_of_a_quantity_in_a_sorted_column(value: Any, position: int | list[int]):
+    assert np.array_equal(series(1, 2, 3).searchsorted(value), position)
+
+
+def test_the_position_takes_the_side_and_the_order_of_the_rows():
+    assert series(1, 2, 2).searchsorted(Quantity(2, "m"), side="right") == 3
+    assert series(3, 1, 2).searchsorted(Quantity(2, "m"), sorter=np.array([1, 2, 0])) == 1
+
+
+@pytest.mark.parametrize(("value", "error"), [(2.0, TypeError), (Quantity(2, "s"), UnitError)])
+def test_only_quantities_of_its_kind_have_a_position(value: object, error: type[Exception]):
+    with pytest.raises(error):
+        series(1, 2, 3).searchsorted(value)
+
+
+@pytest.mark.parametrize(
+    ("unit", "value"),
+    [
+        ("m", Quantity(1, "m")),
+        ("m", Quantity(0.001, "km")),
+        ("m", Quantity(1, "s")),
+        ("m", 1),
+        ("m", "a"),
+        ("1", 1),
+        ("%", 0.01),
+        ("degC", Quantity(274.15, "K")),
+        ("degC", Quantity(1, "delta_degC")),
+    ],
+)
+def test_membership_agrees_with_equality(unit: str, value: object):
+    column = series(1, 2, unit=unit)
+    assert column.isin([value]).tolist() == (column == value).tolist()
+
+
+def test_membership_in_several_values():
+    column = series(1, 2, np.nan)
+    assert column.isin([]).tolist() == [False, False, False]
+    assert column.isin([Quantity(2, "m"), "a", 1]).tolist() == [False, True, False]
+    assert column.isin([Quantity(1, "m"), None]).tolist() == [True, False, True]
+    assert column.isin(series(0.001, 5, unit="km")).tolist() == [True, False, False]
+
+
+def test_rows_are_grouped_by_quantities():
+    lengths = pd.DataFrame({"length": series(2, 1, np.nan, 2), "count": [1, 2, 3, 4]})
+    totals = lengths.groupby("length")["count"].sum()
+    assert totals.tolist() == [2, 5]
+    assert totals.index.tolist() == [Quantity(1, "m"), Quantity(2, "m")]
+
+
+def test_tables_are_joined_by_quantities():
+    left = pd.DataFrame({"length": series(3, 1, 2), "left": [1, 2, 3]})
+    right = pd.DataFrame({"length": series(2, 3), "right": [4, 5]})
+    joined = left.merge(right, on="length")
+    assert joined["length"].dtype == QuantityDtype("m")
+    assert joined[["left", "right"]].to_numpy().tolist() == [[1, 5], [3, 4]]

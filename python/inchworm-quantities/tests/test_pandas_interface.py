@@ -8,7 +8,10 @@ import pandas as pd
 import pytest
 
 # Fixtures that the tests of pandas ask for by name.
-from pandas.conftest import all_arithmetic_operators, using_nan_is_na  # noqa: F401
+from pandas.conftest import (  # noqa: F401
+    all_arithmetic_operators,
+    using_nan_is_na,
+)
 from pandas.tests.extension import base
 from pandas.tests.extension.conftest import (  # noqa: F401
     all_data,
@@ -18,6 +21,7 @@ from pandas.tests.extension.conftest import (  # noqa: F401
     box_in_series,
     data_repeated,
     fillna_method,
+    groupby_apply_op,
     invalid_scalar,
     use_numpy,
 )
@@ -25,20 +29,22 @@ from pandas.tests.extension.conftest import (  # noqa: F401
 from inchworm_quantities import Quantity, UnitError
 from inchworm_quantities.pandas import QuantityArray, QuantityDtype
 
-# Tests of pandas that fail until columns support what they use, by how their names start. One that
-# starts to pass fails the run, as a reminder to remove it from here.
-WAITING = {
-    "test_loc_setitem_with_expansion_retains_ea_dtype": "finding unique values",
-    "test_merge_on_extension_array": "finding unique values",
-    "test_merge_on_extension_array_duplicates": "finding unique values",
+# Tests of pandas that use what single quantities do not have. One that starts to pass fails the run,
+# as a reminder to remove it from here.
+UNSUPPORTED = {
+    "test_merge_on_extension_array": "a hash, to look up keys that are in order",
+    "test_sort_values_frame": "a hash, to sort by more than one column",
+    "test_groupby_extension_transform": "a hash, to name a group",
+    "test_groupby_extension_apply": "a hash, to name a group",
+    "test_combine_le": "an order",
+    "test_json_roundtrip": "a form in JSON",
 }
 
 
 @pytest.fixture(autouse=True)
-def expect_failure_while_waiting(request: pytest.FixtureRequest):
-    for name, feature in WAITING.items():
-        if request.node.name.startswith(name):
-            request.node.add_marker(pytest.mark.xfail(reason=f"needs {feature}", strict=True))
+def expect_failure(request: pytest.FixtureRequest):
+    if feature := UNSUPPORTED.get(request.node.originalname):
+        request.node.add_marker(pytest.mark.xfail(reason=f"needs {feature}", strict=True))
 
 
 def metres(*magnitudes: float) -> QuantityArray:
@@ -162,4 +168,12 @@ class TestComparisonOps(base.BaseComparisonOpsTests):
 
 
 class TestUnaryOps(base.BaseUnaryOpsTests):
+    pass
+
+
+class TestMethods(base.BaseMethodsTests):
+    pass
+
+
+class TestGroupby(base.BaseGroupbyTests):
     pass
