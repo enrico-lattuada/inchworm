@@ -1,7 +1,8 @@
 """Quantities in pandas: a column holds its magnitudes in one unit, which its dtype names, as in
 `inchworm[m]`.
 
-Importing this module registers the dtype with pandas.
+Importing this module registers the dtype with pandas, and gives its columns of quantities the
+methods of `QuantityAccessor`, as in `lengths.inchworm.to("km")`.
 """
 
 import builtins
@@ -21,13 +22,14 @@ from pandas.api.extensions import (
     ExtensionDtype,
     no_default,
     register_extension_dtype,
+    register_series_accessor,
     take,
 )
 from pandas.api.indexers import check_array_indexer
 from pandas.api.types import is_numeric_dtype
 from pandas.api.typing.aliases import DtypeObj, ScalarIndexer, SequenceIndexer, TakeIndexer
 
-from inchworm_quantities import Quantity, QuantityError
+from inchworm_quantities import CompatPolicy, Quantity, QuantityError
 from inchworm_units import Unit, UnitError, get_default_registry
 
 _DTYPE_NAME = re.compile(r"inchworm\[(.*)\]")
@@ -584,3 +586,36 @@ class QuantityArray(ExtensionArray):
         if na_value is not no_default:
             elements[self.isna()] = na_value
         return elements
+
+
+@register_series_accessor("inchworm")
+class QuantityAccessor:
+    """What a Series of quantities has besides the methods of pandas, as `series.inchworm`."""
+
+    def __init__(self, column: "pd.Series[Any]") -> None:
+        array = column.array
+        if not isinstance(array, QuantityArray):
+            # pandas expects this error, which makes `hasattr` false.
+            raise AttributeError(  # noqa: TRY004
+                f"only a column of quantities has `.inchworm`, not one of dtype {column.dtype}"
+            )
+        self._column = column
+        self._quantity = array.quantity
+
+    @property
+    def unit(self) -> Unit:
+        """The unit of every quantity in the column."""
+        return self._quantity.unit
+
+    @property
+    def magnitude(self) -> "pd.Series[float]":
+        """The magnitudes as a column of floats, with NaN for missing values."""
+        return self._like_column(self._quantity.magnitude)
+
+    def to(self, unit: Unit | str, *, policy: CompatPolicy | None = None) -> "pd.Series[Any]":
+        """The column in `unit`, converted as `Quantity.to` does."""
+        return self._like_column(QuantityArray(self._quantity.to(unit, policy=policy)))
+
+    def _like_column(self, values: Any) -> "pd.Series[Any]":
+        """A copy of `values` with the labels and the name of the column."""
+        return pd.Series(values, index=self._column.index, name=self._column.name, copy=True)

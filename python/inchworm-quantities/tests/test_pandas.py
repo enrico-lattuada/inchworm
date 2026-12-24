@@ -12,6 +12,7 @@ import pytest
 from pandas.api.types import pandas_dtype
 
 from inchworm_quantities import (
+    CompatPolicy,
     CompatRule,
     Quantity,
     QuantityError,
@@ -811,3 +812,47 @@ def test_groups_of_readings_have_a_mean_but_no_sum():
 def test_groups_have_no_result_without_a_rule_for_the_unit(method: str):
     with pytest.raises(TypeError, match=method):
         getattr(grouped(1, 2, 3, 4, 5, 6), method)()
+
+
+def labelled(*magnitudes: float, unit: str = "m") -> Any:
+    """A Series of quantities with an index and a name."""
+    values = QuantityArray(Quantity(np.array(magnitudes), unit))
+    return pd.Series(values, index=pd.Index(["a", "b"], name="row"), name="length")
+
+
+def test_the_accessor_gives_the_unit_and_the_magnitudes():
+    column = labelled(1, np.nan)
+    assert column.inchworm.unit == get_default_registry().parse("m")
+    expected = pd.Series([1, np.nan], index=column.index, name="length")
+    pd.testing.assert_series_equal(column.inchworm.magnitude, expected)
+
+
+def test_the_accessor_converts_a_column():
+    column = labelled(1500, np.nan)
+    expected = labelled(1.5, np.nan, unit="km")
+    pd.testing.assert_series_equal(column.inchworm.to("km"), expected)
+    pd.testing.assert_series_equal(column.inchworm.to(expected.dtype.unit), expected)
+    with pytest.raises(UnitError):
+        column.inchworm.to("s")
+
+
+def test_the_accessor_takes_a_policy():
+    column = labelled(1, 2, unit="Hz")
+    with pytest.raises(UnitError):
+        column.inchworm.to("Bq")
+    converted = column.inchworm.to("Bq", policy=CompatPolicy(CompatRule.all_partial()))
+    assert converted.dtype == QuantityDtype("Bq")
+
+
+def test_the_results_of_the_accessor_do_not_change_the_column():
+    column = labelled(1, 2)
+    for result in (column.inchworm.magnitude, column.inchworm.to("m")):
+        result.iloc[0] = result.iloc[1]
+    assert column.tolist() == [Quantity(1, "m"), Quantity(2, "m")]
+
+
+def test_only_columns_of_quantities_have_the_accessor():
+    numbers: Any = pd.Series([1.0, 2.0])
+    assert not hasattr(numbers, "inchworm")
+    with pytest.raises(AttributeError, match="float64"):
+        _ = numbers.inchworm
