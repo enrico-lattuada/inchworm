@@ -668,3 +668,74 @@ def test_tables_are_joined_by_quantities():
     joined = left.merge(right, on="length")
     assert joined["length"].dtype == QuantityDtype("m")
     assert joined[["left", "right"]].to_numpy().tolist() == [[1, 5], [3, 4]]
+
+
+@pytest.mark.parametrize(
+    ("method", "expected"),
+    [
+        ("min", Quantity(1, "m")),
+        ("max", Quantity(5, "m")),
+        ("sum", Quantity(9, "m")),
+        ("mean", Quantity(3, "m")),
+        ("median", Quantity(3, "m")),
+        ("std", Quantity(2, "m")),
+        ("var", Quantity(4, "m^2")),
+        ("sem", Quantity(2 / 3**0.5, "m")),
+    ],
+)
+def test_a_column_reduces_to_a_quantity(method: str, expected: Quantity):
+    assert getattr(series(1, 3, np.nan, 5), method)().is_close(expected)
+
+
+def test_reductions_take_the_options_of_pandas():
+    column = series(1, 3, np.nan, 5)
+    assert np.isnan(column.sum(skipna=False))
+    assert np.isnan(column.sum(min_count=4))
+    assert column.var(ddof=0).is_close(Quantity(8 / 3, "m^2"))
+
+
+def test_an_empty_column_has_a_sum_but_no_mean():
+    assert series().sum() == Quantity(0, "m")
+    assert np.isnan(series().mean())
+
+
+def test_readings_have_a_mean_but_no_sum():
+    readings = series(20, 30, unit="degC")
+    assert readings.mean() == Quantity(25, "degC")
+    assert readings.median() == Quantity(25, "degC")
+    assert readings.cummax().dtype == readings.dtype
+    assert readings.std(ddof=0) == Quantity(5, "K")
+    for method in ["sum", "cumsum"]:
+        with pytest.raises(QuantityError):
+            getattr(readings, method)()
+
+
+@pytest.mark.parametrize("method", ["prod", "cumprod", "skew", "any"])
+def test_reductions_without_a_rule_for_the_unit_are_refused(method: str):
+    with pytest.raises((TypeError, NotImplementedError), match=method):
+        getattr(series(1, 2), method)()
+
+
+@pytest.mark.parametrize(
+    ("method", "expected"),
+    [("cumsum", [2, 3, np.nan, 6]), ("cummin", [2, 1, np.nan, 1]), ("cummax", [2, 2, np.nan, 3])],
+)
+def test_running_results_stay_in_the_column(method: str, expected: list[float]):
+    result = getattr(series(2, 1, np.nan, 3), method)()
+    assert result.dtype == QuantityDtype("m")
+    assert magnitudes(result.array) == pytest.approx(expected, nan_ok=True)
+    assert np.isnan(magnitudes(getattr(series(np.nan, 1), method)(skipna=False).array)).all()
+
+
+def test_quantiles_of_a_column():
+    column = series(1, 2, np.nan, 4)
+    assert column.quantile(0.5) == Quantity(2, "m")
+    quartiles = column.quantile([0.25, 0.75], interpolation="lower")
+    assert quartiles.tolist() == [Quantity(1, "m"), Quantity(2, "m")]
+    assert series(20, 30, unit="degC").quantile(0.5) == Quantity(25, "degC")
+
+
+def test_a_table_reduces_each_column_in_its_unit():
+    table = pd.DataFrame({"length": series(1, 3), "time": series(2, 4, unit="s"), "count": [1, 2]})
+    assert table.mean().tolist() == [Quantity(2, "m"), Quantity(3, "s"), 1.5]
+    assert table[["length"]].var().dtype == QuantityDtype("m^2")

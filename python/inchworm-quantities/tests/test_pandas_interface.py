@@ -10,6 +10,10 @@ import pytest
 # Fixtures that the tests of pandas ask for by name.
 from pandas.conftest import (  # noqa: F401
     all_arithmetic_operators,
+    all_boolean_reductions,
+    all_numeric_accumulations,
+    all_numeric_reductions,
+    all_reductions,
     using_nan_is_na,
 )
 from pandas.tests.extension import base
@@ -176,4 +180,38 @@ class TestMethods(base.BaseMethodsTests):
 
 
 class TestGroupby(base.BaseGroupbyTests):
-    pass
+    def test_in_numeric_groupby(self, data_for_grouping: QuantityArray):
+        # pandas expects that only numeric columns have a sum. Quantities do, but `numeric_only`
+        # leaves them out.
+        table = pd.DataFrame({"key": [1, 1, 1, 1, 2, 2, 2, 3], "length": data_for_grouping})
+        assert table.groupby("key").sum()["length"].dtype == data_for_grouping.dtype
+        assert table.groupby("key").sum(numeric_only=True).columns.empty
+
+
+class TestReduce(base.BaseReduceTests):
+    def _supports_reduction(self, ser: pd.Series, op_name: str) -> bool:
+        return op_name not in {"prod", "skew", "kurt", "any", "all"}
+
+    def check_reduce(self, ser: pd.Series, op_name: str, skipna: bool):
+        # The magnitudes reduce like a column of numbers.
+        numbers = pd.Series(ser.array.quantity.magnitude)
+        if op_name == "count":
+            assert ser.count() == numbers.count()
+        else:
+            result = getattr(ser, op_name)(skipna=skipna)
+            assert result.magnitude == getattr(numbers, op_name)(skipna=skipna)
+
+    def _get_expected_reduction_dtype(self, arr: QuantityArray, op_name: str, skipna: bool):
+        return QuantityDtype("m^2") if op_name == "var" else arr.dtype
+
+
+class TestAccumulate(base.BaseAccumulateTests):
+    def _supports_accumulation(self, ser: pd.Series, op_name: str) -> bool:
+        return op_name != "cumprod"
+
+    def check_accumulate(self, ser: pd.Series, op_name: str, skipna: bool):
+        numbers = pd.Series(ser.array.quantity.magnitude)
+        result = getattr(ser, op_name)(skipna=skipna)
+        assert result.dtype == ser.dtype
+        expected = getattr(numbers, op_name)(skipna=skipna)
+        assert result.array.quantity.magnitude.tolist() == expected.tolist()

@@ -100,6 +100,23 @@ def _is_missing(scalar: object) -> bool:
     return scalar is None or scalar is pd.NA or (isinstance(scalar, Real) and math.isnan(scalar))
 
 
+_UNIT_RULES: dict[str, Callable[[Any], Any]] = {
+    "min": np.min,
+    "max": np.max,
+    "mean": np.mean,
+    "median": np.median,
+    "sum": np.sum,
+    "std": np.std,
+    "sem": np.std,
+    "var": np.var,
+    "cummin": np.min,
+    "cummax": np.max,
+    "cumsum": np.cumsum,
+}
+"""For each method of a column that gives one quantity or a running one, NumPy's function with the
+same rule for the unit of the result."""
+
+
 def _join(quantity: Quantity, unit: Unit) -> Quantity:
     """`quantity` in `unit`, to join other quantities in it. Unlike `to`, it does not mix readings
     and differences: `to` makes a difference of 3 delta_degC a reading of -270.15°C."""
@@ -469,6 +486,46 @@ class QuantityArray(ExtensionArray):
     ) -> npt.NDArray[np.intp] | np.intp:
         """The positions where `value`, one quantity or several, keeps the column in order."""
         return np.searchsorted(self._magnitudes, self._joined(value), side=side, sorter=sorter)
+
+    def _result_unit(self, name: str) -> Unit:
+        """The unit of what the method `name` gives for this column."""
+        rule = _UNIT_RULES[name]
+        unit: Unit = rule(Quantity(np.zeros(1), self._unit)).unit
+        return unit
+
+    def _reduce(
+        self, name: str, *, skipna: bool = True, keepdims: bool = False, **kwargs: Any
+    ) -> Any:
+        """What the method `name` of a column gives, such as `sum`."""
+        if name not in _UNIT_RULES:
+            return super()._reduce(name, skipna=skipna, keepdims=keepdims, **kwargs)
+        unit = self._result_unit(name)
+        magnitude = getattr(pd.Series(self._magnitudes), name)(skipna=skipna, **kwargs)
+        reduced = type(self)(Quantity(np.array([magnitude], dtype=float), unit))
+        return reduced if keepdims else reduced[0]
+
+    def _accumulate(
+        self,
+        name: Literal["cummin", "cummax", "cumsum", "cumprod"],
+        *,
+        skipna: bool = True,
+        **kwargs: Any,
+    ) -> Self:
+        """What the method `name` of a column gives, such as `cumsum`: a result for each row."""
+        if name not in _UNIT_RULES:
+            return super()._accumulate(name, skipna=skipna, **kwargs)
+        unit = self._result_unit(name)
+        magnitudes = getattr(pd.Series(self._magnitudes), name)(skipna=skipna, **kwargs)
+        return type(self)(Quantity(magnitudes.to_numpy(), unit))
+
+    def _quantile(
+        self,
+        qs: npt.NDArray[np.float64],
+        interpolation: Literal["linear", "lower", "higher", "midpoint", "nearest"],
+    ) -> Self:
+        """The quantiles `qs` of the column, in its unit."""
+        quantiles = pd.Series(self._magnitudes).quantile(qs, interpolation)
+        return self._with_magnitudes(quantiles.to_numpy())
 
     @classmethod
     def _concat_same_type(cls, to_concat: Sequence[Self]) -> Self:
