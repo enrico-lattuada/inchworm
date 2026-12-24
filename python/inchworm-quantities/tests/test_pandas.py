@@ -125,6 +125,12 @@ def test_a_column_refuses_what_it_cannot_hold():
         QuantityArray(Quantity(1, "m"))
 
 
+@pytest.mark.parametrize("dtype", ["complex", "timedelta64[s]"])
+def test_a_column_refuses_magnitudes_that_are_not_real(dtype: str):
+    with pytest.raises(TypeError, match="real magnitudes"):
+        QuantityArray(Quantity(np.array([1, 2], dtype=dtype), "m"))
+
+
 def test_an_element_is_a_quantity_and_a_selection_is_a_column():
     column = pd.Series(lengths(1, 2, 3))
     assert column[0] == Quantity(1, "m")

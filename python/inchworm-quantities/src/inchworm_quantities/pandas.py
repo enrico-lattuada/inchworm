@@ -145,7 +145,11 @@ class QuantityArray(ExtensionArray):
     _readonly: bool
 
     def __init__(self, quantity: Quantity, *, copy: bool = False) -> None:
-        self._magnitudes = np.array(quantity.magnitude, dtype=float, copy=copy or None)
+        magnitudes = np.asarray(quantity.magnitude)
+        # NumPy would drop the imaginary part of a complex number, and the unit of a timedelta.
+        if magnitudes.dtype.kind not in "biufO":
+            raise TypeError(f"a column of quantities takes real magnitudes, not {magnitudes.dtype}")
+        self._magnitudes = np.array(magnitudes, dtype=float, copy=copy or None)
         self._unit = quantity.unit
         self._readonly = not self._magnitudes.flags.writeable
         if self._magnitudes.ndim != 1:
