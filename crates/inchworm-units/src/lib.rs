@@ -3,7 +3,7 @@
 //! Named units built on inchworm-dimensions, with no magnitudes (see
 //! inchworm-quantities). A [`UnitRegistry`] holds three kinds of unit:
 //! - **base** units, one per irreducible dimension, possibly prefixed (`kg`, `cm`);
-//! - **derived** delta units, `scale × definition` (`km`, `J`, `delta_degF`);
+//! - **derived** delta units, `factor × definition` (`km`, `J`, `delta_degF`);
 //! - **point** (affine) units, a delta unit plus an offset (`degC`, `degF`).
 //!
 //! Delta units compose into [`DeltaUnit`] values; [`Unit`] wraps either kind.
@@ -18,6 +18,7 @@ mod converter;
 mod def;
 mod delta;
 mod error;
+mod factor;
 mod fold;
 mod form;
 #[cfg(feature = "toml")]
@@ -25,7 +26,6 @@ mod loader;
 mod parse;
 mod point;
 mod registry;
-mod scale;
 #[cfg(feature = "toml")]
 mod standard;
 mod system;

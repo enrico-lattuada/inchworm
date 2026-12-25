@@ -933,7 +933,7 @@ mod tests {
         let Unit::Delta(m) = ureg.get("m").unwrap() else {
             panic!("m not a delta unit")
         };
-        ureg.add_derived(DerivedDef::new("micrometre", "µm", &m).scale(1e-6))
+        ureg.add_derived(DerivedDef::new("micrometre", "µm", &m).factor(1e-6))
             .unwrap();
         let actual = ureg.parse("µm / .").unwrap_err();
         let expected = UnitError::Parse {

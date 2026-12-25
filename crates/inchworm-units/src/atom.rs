@@ -11,38 +11,45 @@ use std::sync::Arc;
 
 use inchworm_dimensions::Dimension;
 
-use crate::{DeltaUnit, UnitError, UnitId, UnitRegistryId, scale::Scale};
+use crate::{DeltaUnit, UnitError, UnitId, UnitRegistryId, factor::Factor};
 
-/// A derived atom's definition expanded to base units: `1 atom = scale × base`.
+/// A derived atom's definition expanded to base units: `1 atom = numerical factor × base`.
 ///
 /// Built only by [`Self::new`], so it always matches its definition.
 #[derive(Debug)]
 pub(crate) struct Expansion {
-    scale: Scale,
+    factor: Factor,
     base: DeltaUnit,
 }
 
 impl Expansion {
-    /// Expands `1 name = scale × definition` to base units.
+    /// Expands `1 name = factor × definition` to base units.
     ///
     /// # Errors
     /// Returns [`UnitError::Dimension`] wrapping
     /// [`ExponentOverflow`](inchworm_dimensions::DimensionError::ExponentOverflow)
     /// if combining exponents overflows.
-    /// Returns [`UnitError::ScaleOutOfRange`] if the scale relative to the
-    /// base units overflows or underflows.
-    pub(crate) fn new(name: &str, definition: &DeltaUnit, scale: Scale) -> Result<Self, UnitError> {
+    /// Returns [`UnitError::NumericalFactorOutOfRange`] if the numerical factor
+    /// relative to the base units overflows or underflows.
+    pub(crate) fn new(
+        name: &str,
+        definition: &DeltaUnit,
+        factor: Factor,
+    ) -> Result<Self, UnitError> {
         let base = definition.base()?;
         let total = definition
-            .scale()?
-            .checked_mul(scale)
-            .ok_or_else(|| UnitError::ScaleOutOfRange { unit: name.into() })?;
-        Ok(Self { scale: total, base })
+            .numerical_factor()?
+            .checked_mul(factor)
+            .ok_or_else(|| UnitError::NumericalFactorOutOfRange { unit: name.into() })?;
+        Ok(Self {
+            factor: total,
+            base,
+        })
     }
 
-    /// The scale of the expansion to base units.
-    pub(crate) fn scale(&self) -> Scale {
-        self.scale
+    /// The numerical factor of the expansion to base units.
+    pub(crate) fn numerical_factor(&self) -> Factor {
+        self.factor
     }
 
     /// The base units of the expansion.
@@ -56,7 +63,7 @@ pub(crate) enum AtomKind {
     /// The unit of one irreducible dimension.
     /// The frame every other unit of that dimension is measured in.
     Base,
-    /// `1 self = scale × base`.
+    /// `1 self = numerical factor × base`.
     Derived(Box<Expansion>),
 }
 
@@ -142,7 +149,7 @@ pub(crate) type PointAtom = Arc<PointData>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{assert_scale_close, errors_match, make_atom, make_derived_atom};
+    use crate::test_utils::{assert_factor_close, errors_match, make_atom, make_derived_atom};
     use inchworm_dimensions::DimRegistry;
 
     fn meter() -> (UnitRegistryId, DeltaUnit) {
@@ -157,10 +164,10 @@ mod tests {
         use super::*;
 
         #[test]
-        fn base_definition_expands_to_scale_and_base() {
+        fn base_definition_expands_to_numerical_factor_and_base() {
             let (_, m) = meter();
-            let expansion = Expansion::new("km", &m, Scale::new(1e3).unwrap()).unwrap();
-            assert_scale_close(expansion.scale().value(), 1e3);
+            let expansion = Expansion::new("km", &m, Factor::new(1e3).unwrap()).unwrap();
+            assert_factor_close(expansion.numerical_factor().value(), 1e3);
             assert_eq!(expansion.base(), &m);
         }
 
@@ -168,9 +175,9 @@ mod tests {
         fn composes_through_derived_definition() {
             let (id, m) = meter();
             let km =
-                DeltaUnit::from_atom(&make_derived_atom(id, "km", &m, Scale::new(1e3).unwrap()));
-            let expansion = Expansion::new("Mm", &km, Scale::new(1e3).unwrap()).unwrap();
-            assert_scale_close(expansion.scale().value(), 1e6);
+                DeltaUnit::from_atom(&make_derived_atom(id, "km", &m, Factor::new(1e3).unwrap()));
+            let expansion = Expansion::new("Mm", &km, Factor::new(1e3).unwrap()).unwrap();
+            assert_factor_close(expansion.numerical_factor().value(), 1e6);
             assert_eq!(expansion.base(), &m);
         }
 
@@ -181,10 +188,10 @@ mod tests {
                 id,
                 "huge",
                 &m,
-                Scale::new(1e200).unwrap(),
+                Factor::new(1e200).unwrap(),
             ));
-            let actual = Expansion::new("huger", &huge, Scale::new(1e200).unwrap()).unwrap_err();
-            let expected = UnitError::ScaleOutOfRange {
+            let actual = Expansion::new("huger", &huge, Factor::new(1e200).unwrap()).unwrap_err();
+            let expected = UnitError::NumericalFactorOutOfRange {
                 unit: "huger".into(),
             };
             assert!(errors_match(&actual, &expected));

@@ -172,7 +172,7 @@ impl PyConverter {
         self.0.apply(x)
     }
 
-    /// Whether the conversion is a pure scale (`km` to `m`), with no offset (`°C` to `K`).
+    /// Whether the conversion is a factor only (`km` to `m`), with no offset (`°C` to `K`).
     #[getter]
     fn is_linear(&self) -> bool {
         self.0.is_linear()
@@ -294,18 +294,18 @@ impl PyUnitRegistry {
             .map_err(to_py)
     }
 
-    /// Adds a unit defined as `scale` times `definition`, a `Unit` or an expression (`"kg*m/s^2"`,
+    /// Adds a unit defined as `factor` times `definition`, a `Unit` or an expression (`"kg*m/s^2"`,
     /// `"201.168 m"`), and returns it.
     #[pyo3(
-        signature = (name, symbol, definition, *, scale = 1.0, prefixes = Vec::new(), aliases = Vec::new()),
-        text_signature = "($self, name, symbol, definition, *, scale=1.0, prefixes=(), aliases=())"
+        signature = (name, symbol, definition, *, factor = 1.0, prefixes = Vec::new(), aliases = Vec::new()),
+        text_signature = "($self, name, symbol, definition, *, factor=1.0, prefixes=(), aliases=())"
     )]
     fn add_derived(
         &mut self,
         name: &str,
         symbol: &str,
         definition: UnitDefinition<'_>,
-        scale: f64,
+        factor: f64,
         prefixes: Vec<String>,
         aliases: Vec<String>,
     ) -> PyResult<PyUnit> {
@@ -315,7 +315,7 @@ impl PyUnitRegistry {
             }
             UnitDefinition::Expr(expr) => DerivedDef::from_expr(name, symbol, expr),
         }
-        .scale(scale)
+        .factor(factor)
         .prefixes(&strs(&prefixes));
         for alias in &aliases {
             def = def.alias(alias);

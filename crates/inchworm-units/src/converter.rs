@@ -4,7 +4,7 @@ use inchworm_dimensions::{CompatPolicy, Compatibility};
 use std::fmt;
 
 use crate::{
-    DeltaUnit, PointUnit, UnitError, UnitRegistryId, atom_ids::check_same_registry, scale::Scale,
+    DeltaUnit, PointUnit, UnitError, UnitRegistryId, atom_ids::check_same_registry, factor::Factor,
 };
 
 /// A reusable conversion between two compatible units: a reading `x` in the
@@ -24,7 +24,7 @@ impl Converter {
     /// Builds a converter from a validated `factor` and an `offset` in target units.
     ///
     /// `None` if `offset` is not finite.
-    pub(crate) fn new(factor: Scale, offset: f64) -> Option<Self> {
+    pub(crate) fn new(factor: Factor, offset: f64) -> Option<Self> {
         offset.is_finite().then(|| Self {
             factor: factor.value(),
             offset,
@@ -65,7 +65,7 @@ impl Converter {
 /// A [`DeltaUnit`] is itself with origin `0`; a [`PointUnit`] is its delta
 /// with origin `offset`. Borrowed, so building a converter clones nothing.
 pub(crate) struct Endpoint<'a> {
-    /// The scale and dimension of the readings.
+    /// The delta unit of the readings: their numerical factor and dimension.
     delta: &'a DeltaUnit,
     /// Where `0` of this unit sits, in `delta`'s units.
     origin: f64,
@@ -106,8 +106,8 @@ impl<'a> Endpoint<'a> {
 /// Returns [`UnitError::IncompatibleDimensions`] if their base signatures differ.
 /// Returns [`UnitError::PartiallyCompatibleDimensions`] if they share a base signature
 /// but are different kinds.
-/// Returns [`UnitError::ScaleOutOfRange`] if either unit's scale relative to the base
-/// units overflows or underflows.
+/// Returns [`UnitError::NumericalFactorOutOfRange`] if either unit's numerical factor relative
+/// to the base units overflows or underflows.
 /// Returns [`UnitError::ConversionOutOfRange`] if the factor or the offset is not representable.
 pub(crate) fn converter_between(
     from: Endpoint<'_>,
@@ -133,8 +133,8 @@ pub(crate) fn converter_between(
             });
         }
     }
-    let s1 = from.delta.scale()?;
-    let s2 = to.delta.scale()?;
+    let s1 = from.delta.numerical_factor()?;
+    let s2 = to.delta.numerical_factor()?;
     let out_of_range = || UnitError::ConversionOutOfRange {
         from: from.unit.to_string(),
         to: to.unit.to_string(),
@@ -153,19 +153,19 @@ mod tests {
 
         #[test]
         fn accepts_finite_offset() {
-            let converter = Converter::new(Scale::new(2.0).unwrap(), 1.0).unwrap();
+            let converter = Converter::new(Factor::new(2.0).unwrap(), 1.0).unwrap();
             assert_eq!(converter.factor, 2.0);
             assert_eq!(converter.offset, 1.0);
         }
 
         #[test]
         fn rejects_infinite_offset() {
-            assert!(Converter::new(Scale::new(1.0).unwrap(), f64::INFINITY).is_none());
+            assert!(Converter::new(Factor::new(1.0).unwrap(), f64::INFINITY).is_none());
         }
 
         #[test]
         fn rejects_nan_offset() {
-            assert!(Converter::new(Scale::new(1.0).unwrap(), f64::NAN).is_none());
+            assert!(Converter::new(Factor::new(1.0).unwrap(), f64::NAN).is_none());
         }
     }
 
@@ -444,13 +444,13 @@ mod tests {
             let mut ureg_1 = UnitRegistry::new("test-ureg-1", DimRegistry::new("test-reg-1"));
             ureg_1
                 .add_derived(
-                    DerivedDef::new("percent", "perc", &DeltaUnit::dimensionless()).scale(100.0),
+                    DerivedDef::new("percent", "perc", &DeltaUnit::dimensionless()).factor(100.0),
                 )
                 .unwrap();
             let mut ureg_2 = UnitRegistry::new("test-ureg-2", DimRegistry::new("test-reg-2"));
             ureg_2
                 .add_derived(
-                    DerivedDef::new("percent", "perc", &DeltaUnit::dimensionless()).scale(100.0),
+                    DerivedDef::new("percent", "perc", &DeltaUnit::dimensionless()).factor(100.0),
                 )
                 .unwrap();
             let perc_1 = ureg_1.get("perc").unwrap();
@@ -467,7 +467,7 @@ mod tests {
         fn accepts_bare_dimensionless_with_any_registry() {
             let mut ureg = UnitRegistry::new("test-ureg", DimRegistry::new("test-reg"));
             ureg.add_derived(
-                DerivedDef::new("percent", "perc", &DeltaUnit::dimensionless()).scale(100.0),
+                DerivedDef::new("percent", "perc", &DeltaUnit::dimensionless()).factor(100.0),
             )
             .unwrap();
             let perc = ureg.get("perc").unwrap();
@@ -476,14 +476,14 @@ mod tests {
         }
 
         #[test]
-        fn propagates_scale_out_of_range() {
+        fn propagates_numerical_factor_out_of_range() {
             let mut ureg = mks_registry();
-            ureg.add_derived(DerivedDef::from_expr("huge", "huge", "m").scale(1e200))
+            ureg.add_derived(DerivedDef::from_expr("huge", "huge", "m").factor(1e200))
                 .unwrap();
             let huge2 = ureg.parse("huge^2").unwrap();
             let m2 = ureg.parse("m^2").unwrap();
             let actual = huge2.converter_to(&m2).unwrap_err();
-            let expected = UnitError::ScaleOutOfRange {
+            let expected = UnitError::NumericalFactorOutOfRange {
                 unit: huge2.to_string(),
             };
             assert!(errors_match(&actual, &expected));
@@ -493,10 +493,10 @@ mod tests {
         fn rejects_conversion_out_of_range() {
             let mut ureg = mks_registry();
             let huge = ureg
-                .add_derived(DerivedDef::from_expr("huge", "huge", "m").scale(1e200))
+                .add_derived(DerivedDef::from_expr("huge", "huge", "m").factor(1e200))
                 .unwrap();
             let tiny = ureg
-                .add_derived(DerivedDef::from_expr("tiny", "tiny", "m").scale(1e-200))
+                .add_derived(DerivedDef::from_expr("tiny", "tiny", "m").factor(1e-200))
                 .unwrap();
             let actual = huge.converter_to(&tiny).unwrap_err();
             let expected = UnitError::ConversionOutOfRange {
@@ -515,7 +515,7 @@ mod tests {
         use inchworm_dimensions::Exp;
         use proptest::prelude::*;
 
-        /// Pairs of interchangeable symbols: same dimension, different scale.
+        /// Pairs of interchangeable symbols: same dimension, different numerical factor.
         const GROUPS: &[[&str; 2]] = &[
             ["m", "km"],
             ["s", "h"],
@@ -528,12 +528,12 @@ mod tests {
         const POINTS: &[&str] = &["K", "degC", "degF"];
 
         /// A group, the member chosen for units `a`, `b`, and `c`, and a shared exponent.
-        type Factor = ([&'static str; 2], bool, bool, bool, Exp);
+        type UnitPower = ([&'static str; 2], bool, bool, bool, Exp);
 
         /// Up to four factors, each a group with a member choice for units `a`, `b`
         /// and `c` and a shared exponent, so the three units are compatible by
         /// construction.
-        fn compatible_factors() -> impl Strategy<Value = Vec<Factor>> {
+        fn compatible_factors() -> impl Strategy<Value = Vec<UnitPower>> {
             prop::collection::vec(
                 (
                     prop::sample::select(GROUPS),
@@ -550,8 +550,8 @@ mod tests {
         /// `pick`, with the factor's exponent.
         fn side(
             ureg: &UnitRegistry,
-            factors: &[Factor],
-            pick: impl Fn(&Factor) -> bool,
+            factors: &[UnitPower],
+            pick: impl Fn(&UnitPower) -> bool,
         ) -> DeltaUnit {
             let chosen: Vec<(&str, Exp)> = factors
                 .iter()
@@ -596,9 +596,10 @@ mod tests {
             fn agrees_with_to_base(fs in compatible_factors()) {
                 let ureg = mks_registry();
                 let a = side(&ureg, &fs, |f| f.1);
-                let (scale, base) = a.to_base().unwrap();
-                // exact: base's scale is a product of 1s, so the factor is scale / 1.0
-                prop_assert_eq!(a.converter_to(&base).unwrap().apply(1.0), scale);
+                let (factor, base) = a.to_base().unwrap();
+                // exact: base's numerical factor is a product of 1s, so the conversion factor is
+                // factor / 1.0
+                prop_assert_eq!(a.converter_to(&base).unwrap().apply(1.0), factor);
             }
 
             #[test]

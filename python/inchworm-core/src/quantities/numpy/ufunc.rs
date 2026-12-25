@@ -62,7 +62,7 @@ enum UnitRule {
     InverseTrigonometric,
     /// Two of a kind: a number (radians).
     Arctan2,
-    /// Bare dimensionless arguments, normalised to scale 1, and numbers: `exp`, `floor`.
+    /// Bare dimensionless arguments, normalised to factor 1, and numbers: `exp`, `floor`.
     Dimensionless { arguments: usize, results: usize },
     /// No unit can make sense of it: bitwise and logical ufuncs, and conversions of angles,
     /// which are `to("rad")`.

@@ -93,7 +93,7 @@ class UnitRegistry:
         symbol: str,
         definition: Unit | str,
         *,
-        scale: float = 1.0,
+        factor: float = 1.0,
         prefixes: _Names = (),
         aliases: _Names = (),
     ) -> Unit: ...

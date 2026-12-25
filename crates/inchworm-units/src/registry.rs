@@ -16,9 +16,9 @@ use crate::{
     UnitRegistryId,
     atom::{AtomData, AtomKind, Expansion, PointAtom, PointData, UnitAtom},
     def::Definition,
+    factor::Factor,
     fold::lookup_key,
     parse::{UnitExpression, parse_definition, parse_unit_expr, validate_ident},
-    scale::Scale,
 };
 
 use bases::{AxisError, Bases};
@@ -89,7 +89,7 @@ pub(crate) const DEFAULT_REGISTRY_VERSION: &str = "0";
 ///
 /// let m = units.add_base(BaseDef::new("meter", "m", &length).prefixes(&["si"])).unwrap();
 /// let kg = units.add_base(BaseDef::new("gram", "g", &mass).prefixes(&["si"]).prefixed("kilo")).unwrap();
-/// let km = units.add_derived(DerivedDef::new("kilometer", "km", &m).scale(1e3)).unwrap();
+/// let km = units.add_derived(DerivedDef::new("kilometer", "km", &m).factor(1e3)).unwrap();
 ///
 /// assert_eq!(units.base_units().count(), 2); // kg and m
 /// assert!(units.get("g").is_some());         // the stem is registered too
@@ -422,11 +422,11 @@ impl UnitRegistry {
         })
     }
 
-    fn validate_scale(&self, name: &str, scale: f64) -> Result<Scale, UnitError> {
-        Scale::new(scale).ok_or_else(|| UnitError::InvalidScale {
+    fn validate_factor(&self, name: &str, factor: f64) -> Result<Factor, UnitError> {
+        Factor::new(factor).ok_or_else(|| UnitError::InvalidFactor {
             name: name.into(),
             registry: self.name().into(),
-            scale,
+            factor,
         })
     }
 
@@ -507,8 +507,8 @@ impl UnitRegistry {
     /// registered prefix.
     /// Returns [`UnitError::PrefixNotAccepted`] if a prefixed base's prefix belongs to a family
     /// the unit does not take.
-    /// Returns [`UnitError::ScaleOutOfRange`] if a prefixed base's stem scale (the reciprocal of
-    /// the prefix factor) overflows or underflows.
+    /// Returns [`UnitError::NumericalFactorOutOfRange`] if a prefixed base's stem numerical factor
+    /// (the reciprocal of the prefix factor) overflows or underflows.
     /// Returns [`UnitError::Dimension`] wrapping
     /// [`DimensionError::CrossRegistry`] if the dimension comes from another dimension registry.
     /// Returns [`UnitError::InvalidBaseDimension`] if the dimension does not add exactly one
@@ -569,17 +569,15 @@ impl UnitRegistry {
             });
         }
         let axis = self.validate_base_dimension(&name, dimension)?;
-        let scale =
-            prefix
-                .factor
-                .checked_pow(Exp::int(-1))
-                .ok_or_else(|| UnitError::ScaleOutOfRange {
-                    unit: stem_name.to_string(),
-                })?;
+        let stem_factor = prefix.factor.checked_pow(Exp::int(-1)).ok_or_else(|| {
+            UnitError::NumericalFactorOutOfRange {
+                unit: stem_name.to_string(),
+            }
+        })?;
 
         let atom = self.insert_base(&name, &symbol, dimension, axis, &[], &[]);
         let base = DeltaUnit::from_atom(&atom);
-        let expansion = Expansion::new(stem_name, &base, scale)
+        let expansion = Expansion::new(stem_name, &base, stem_factor)
             .expect("a base atom expands to itself, the reciprocal was validated above");
         let stem = self.insert_derived(
             stem_name,
@@ -592,11 +590,11 @@ impl UnitRegistry {
         Ok(base)
     }
 
-    /// Adds a derived (delta) unit: `1 unit = scale × definition`
+    /// Adds a derived (delta) unit: `1 unit = factor × definition`
     /// (`km := 1e3 × m`, `J := 1 × kg·m²/s²`). Its dimension is the definition's.
     ///
     /// A definition built with [`DerivedDef::from_expr`] is parsed here, against this registry;
-    /// its numbers are factors (`3600 s`, `1/12 ft`), multiplied into the scale.
+    /// its numbers are numerical factors (`3600 s`, `1/12 ft`), multiplied into the factor.
     ///
     /// Prefixes must be added before the units that take their families.
     ///
@@ -616,10 +614,10 @@ impl UnitRegistry {
     /// registered prefix.
     /// Returns [`UnitError::NotComposable`] if the expression is or contains a point unit.
     /// Returns [`UnitError::CrossRegistry`] if the definition comes from another unit registry.
-    /// Returns [`UnitError::InvalidScale`] if the scale, times the expression's numeric factor,
+    /// Returns [`UnitError::InvalidFactor`] if the factor, times the expression's numerical factor,
     /// is not positive, finite, and normal (`0 m`, `1e400 m`).
-    /// Returns [`UnitError::ScaleOutOfRange`] if the definition's scale, or its product with the
-    /// scale, overflows or underflows.
+    /// Returns [`UnitError::NumericalFactorOutOfRange`] if the definition's numerical factor, or
+    /// its product with the factor, overflows or underflows.
     /// Returns [`UnitError::Dimension`] wrapping
     /// [`ExponentOverflow`](inchworm_dimensions::DimensionError::ExponentOverflow)
     /// if expanding the definition to base units overflows an exponent.
@@ -638,8 +636,8 @@ impl UnitRegistry {
             },
         };
         self.validate_registry(&delta)?;
-        let scale = self.validate_scale(def.name(), factor * def.scale_factor())?;
-        let expansion = Expansion::new(def.name(), &delta, scale)?;
+        let numerical_factor = self.validate_factor(def.name(), factor * def.numerical_factor())?;
+        let expansion = Expansion::new(def.name(), &delta, numerical_factor)?;
         let atom = self.insert_derived(
             def.name(),
             def.symbol(),
@@ -685,7 +683,7 @@ impl UnitRegistry {
     /// Returns [`UnitError::InvalidName`] if `name`, `symbol`, or `family` is not an identifier.
     /// Returns [`UnitError::DuplicateName`] if `name` is already a prefix name or symbol or a
     /// unit name, symbol, or alias, or `symbol` is already a prefix name or symbol.
-    /// Returns [`UnitError::InvalidScale`] if `factor` is not positive, finite, and normal.
+    /// Returns [`UnitError::InvalidFactor`] if `factor` is not positive, finite, and normal.
     pub fn add_prefix(
         &mut self,
         name: &str,
@@ -694,12 +692,12 @@ impl UnitRegistry {
         family: &str,
     ) -> Result<(), UnitError> {
         self.validate_prefix(name, symbol)?;
-        let scale = self.validate_scale(name, factor)?;
+        let factor = self.validate_factor(name, factor)?;
         validate_ident(family)?;
         self.prefixes.insert(Prefix {
             name: name.into(),
             symbol: symbol.into(),
-            factor: scale,
+            factor,
             family: family.into(),
         });
         Ok(())
@@ -838,8 +836,8 @@ impl UnitRegistry {
     ///
     /// # Errors
     ///
-    /// Returns [`UnitError::ScaleOutOfRange`] if the prefix's factor times the stem's scale
-    /// leaves the range of a scale.
+    /// Returns [`UnitError::NumericalFactorOutOfRange`] if the prefix's factor times the stem's
+    /// numerical factor leaves the range of a factor.
     fn prefixed_atom(&self, prefix: &Prefix, stem: &UnitAtom) -> Result<UnitAtom, UnitError> {
         self.prefixed
             .get_or_try_insert_with(stem.id, &prefix.name, || {
@@ -875,7 +873,8 @@ impl UnitRegistry {
     /// none.
     /// Returns [`UnitError::PrefixNotAccepted`] if the expression puts a prefix on a unit that
     /// does not take its family (`mB` when bytes take no submultiples).
-    /// Returns [`UnitError::ScaleOutOfRange`] if the `expr`'s scale overflows or underflows.
+    /// Returns [`UnitError::NumericalFactorOutOfRange`] if `expr`'s numerical factor overflows or
+    /// underflows.
     pub fn parse(&self, expr: &str) -> Result<Unit, UnitError> {
         parse_unit_expr(expr, &|name| self.resolve_ident(name))
     }

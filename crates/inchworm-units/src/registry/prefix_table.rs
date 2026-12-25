@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::{fold::lookup_key, scale::Scale};
+use crate::{factor::Factor, fold::lookup_key};
 
 /// A named multiplicative prefix (e.g., SI's "kilo") that combines with a
 /// prefixable unit atom to lazily derive a new, interned atom.
@@ -13,7 +13,7 @@ pub(super) struct Prefix {
     /// Prefix symbol, e.g. "k".
     pub(super) symbol: Box<str>,
     /// Multiplicative factor, e.g. `1e3`.
-    pub(super) factor: Scale,
+    pub(super) factor: Factor,
     /// The family the prefix belongs to; units list the families they take.
     pub(super) family: Box<str>,
 }
@@ -81,7 +81,7 @@ mod tests {
         Prefix {
             name: name.into(),
             symbol: symbol.into(),
-            factor: Scale::new(1e3).unwrap(),
+            factor: Factor::new(1e3).unwrap(),
             family: family.into(),
         }
     }

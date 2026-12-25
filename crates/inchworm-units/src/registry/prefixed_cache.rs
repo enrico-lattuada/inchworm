@@ -97,7 +97,7 @@ mod tests {
         let cache = PrefixedCache::default();
         let (stem, km) = (UnitId::next(), atom("km"));
         let failed = cache.get_or_try_insert_with(stem, "kilo", || {
-            Err(UnitError::ScaleOutOfRange { unit: "km".into() })
+            Err(UnitError::NumericalFactorOutOfRange { unit: "km".into() })
         });
         assert!(failed.is_err());
         let built = cache.get_or_try_insert_with(stem, "kilo", || Ok(km.clone()));

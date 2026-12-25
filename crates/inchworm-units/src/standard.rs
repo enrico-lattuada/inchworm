@@ -139,8 +139,8 @@ mod tests {
         let Unit::Delta(sievert) = ureg.parse("mSv").unwrap() else {
             panic!("mSv is a delta unit")
         };
-        let (scale, base) = sievert.to_base().unwrap();
-        assert_close(scale, 1e-3);
+        let (factor, base) = sievert.to_base().unwrap();
+        assert_close(factor, 1e-3);
         assert_eq!(base.to_string(), "Sv");
     }
 

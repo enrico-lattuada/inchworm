@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_utils::{
-    assert_close, assert_expands_to, assert_scale_close, errors_match, mks_registry,
+    assert_close, assert_expands_to, assert_factor_close, errors_match, mks_registry,
 };
 use crate::{BaseDef, DerivedDef, PointDef};
 
@@ -46,10 +46,10 @@ mod add_prefix {
         let mut ureg = UnitRegistry::new("test-ureg", DimRegistry::new("test-reg"));
         for factor in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MIN_POSITIVE / 2.0] {
             let result = ureg.add_prefix("x", "x", factor, "si");
-            let expected = UnitError::InvalidScale {
+            let expected = UnitError::InvalidFactor {
                 name: "x".into(),
                 registry: "test-ureg".into(),
-                scale: factor,
+                factor,
             };
             assert_fails(result, &expected);
         }
@@ -271,8 +271,8 @@ mod add_prefixed_base {
         let Some(Unit::Delta(g)) = ureg.get("g") else {
             panic!("g is not a DeltaUnit")
         };
-        let (scale, base) = g.to_base().unwrap();
-        assert_scale_close(scale, 1e-3);
+        let (factor, base) = g.to_base().unwrap();
+        assert_factor_close(factor, 1e-3);
         assert_eq!(base, kg);
     }
 
@@ -290,8 +290,8 @@ mod add_prefixed_base {
         let Some(Unit::Delta(m)) = ureg.get("m") else {
             panic!("m is not a DeltaUnit")
         };
-        let (scale, base) = m.to_base().unwrap();
-        assert_scale_close(scale, 100.0);
+        let (factor, base) = m.to_base().unwrap();
+        assert_factor_close(factor, 100.0);
         assert_eq!(base, cm);
     }
 
@@ -319,7 +319,7 @@ mod add_prefixed_base {
                 .prefixes(&["si"])
                 .prefixed("huge"),
         );
-        let expected = UnitError::ScaleOutOfRange {
+        let expected = UnitError::NumericalFactorOutOfRange {
             unit: "meter".into(),
         };
         assert_fails(result, &expected);
@@ -361,10 +361,10 @@ mod add_derived {
             panic!("m is not in the mks registry")
         };
         let km = ureg
-            .add_derived(DerivedDef::new("kilometer", "km", &m).scale(1e3))
+            .add_derived(DerivedDef::new("kilometer", "km", &m).factor(1e3))
             .unwrap();
-        let (scale, base) = km.to_base().unwrap();
-        assert_scale_close(scale, 1e3);
+        let (factor, base) = km.to_base().unwrap();
+        assert_factor_close(factor, 1e3);
         assert_eq!(base, m);
     }
 
@@ -373,40 +373,42 @@ mod add_derived {
         let dims = DimRegistry::new("test-reg");
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         let percent = ureg
-            .add_derived(DerivedDef::new("percent", "pct", &DeltaUnit::dimensionless()).scale(0.01))
+            .add_derived(
+                DerivedDef::new("percent", "pct", &DeltaUnit::dimensionless()).factor(0.01),
+            )
             .unwrap();
-        let (scale, base) = percent.to_base().unwrap();
-        assert_scale_close(scale, 0.01);
+        let (factor, base) = percent.to_base().unwrap();
+        assert_factor_close(factor, 0.01);
         assert_eq!(base, DeltaUnit::dimensionless());
     }
 
     #[test]
-    fn rejects_invalid_scale() {
+    fn rejects_invalid_factor() {
         let dims = DimRegistry::new("test-reg");
         let mut ureg = UnitRegistry::new("test-ureg", dims);
         let cases = [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MIN_POSITIVE / 2.0];
-        for scale in cases {
+        for factor in cases {
             let result = ureg.add_derived(
-                DerivedDef::new("invalid", "na", &DeltaUnit::dimensionless()).scale(scale),
+                DerivedDef::new("invalid", "na", &DeltaUnit::dimensionless()).factor(factor),
             );
-            let expected = UnitError::InvalidScale {
+            let expected = UnitError::InvalidFactor {
                 name: "invalid".into(),
                 registry: "test-ureg".into(),
-                scale,
+                factor,
             };
             assert_fails(result, &expected);
         }
     }
 
     #[test]
-    fn rejects_scale_overflowing_definition() {
+    fn rejects_factor_overflowing_definition() {
         let (mut ureg, length) = length_registry();
         let meter = ureg.add_base(BaseDef::new("meter", "m", &length)).unwrap();
         let huge = ureg
-            .add_derived(DerivedDef::new("huge", "huge", &meter).scale(1e200))
+            .add_derived(DerivedDef::new("huge", "huge", &meter).factor(1e200))
             .unwrap();
-        let result = ureg.add_derived(DerivedDef::new("huger", "huger", &huge).scale(1e200));
-        let expected = UnitError::ScaleOutOfRange {
+        let result = ureg.add_derived(DerivedDef::new("huger", "huger", &huge).factor(1e200));
+        let expected = UnitError::NumericalFactorOutOfRange {
             unit: "huger".into(),
         };
         assert_fails(result, &expected);
@@ -437,9 +439,9 @@ mod add_derived {
     }
 
     #[test]
-    fn expression_factor_multiplies_scale() {
+    fn expression_numerical_factor_multiplies_factor() {
         let mut ureg = mks_registry();
-        ureg.add_derived(DerivedDef::from_expr("x", "X", "1000 m").scale(2.0))
+        ureg.add_derived(DerivedDef::from_expr("x", "X", "1000 m").factor(2.0))
             .unwrap();
         assert_expands_to(&ureg, "X", 2000.0, "m");
     }
@@ -455,16 +457,16 @@ mod add_derived {
                 f64::INFINITY,
             ),
             (
-                DerivedDef::from_expr("x", "X", "1e200 m").scale(1e200),
+                DerivedDef::from_expr("x", "X", "1e200 m").factor(1e200),
                 f64::INFINITY,
             ),
         ];
-        for (def, scale) in cases {
+        for (def, factor) in cases {
             let result = ureg.add_derived(def);
-            let expected = UnitError::InvalidScale {
+            let expected = UnitError::InvalidFactor {
                 name: "x".into(),
                 registry: "test-ureg".into(),
-                scale,
+                factor,
             };
             assert_fails(result, &expected);
         }
@@ -554,7 +556,7 @@ mod aliases {
         .unwrap();
         ureg.add_derived(
             DerivedDef::new("angstrom", "Ang", &m)
-                .scale(1e-10)
+                .factor(1e-10)
                 .alias("\u{212B}"),
         )
         .unwrap();
@@ -855,8 +857,8 @@ mod resolve {
             ("kJ", 1e3, "kg*m^2/s^2"), // derived stem
             ("km/s", 1e3, "m/s"),      // inside a compound
         ];
-        for (expr, scale, base) in cases {
-            assert_expands_to(&ureg, expr, scale, base);
+        for (expr, factor, base) in cases {
+            assert_expands_to(&ureg, expr, factor, base);
         }
     }
 
@@ -929,7 +931,7 @@ mod resolve {
         ureg.add_prefix("micro", "µ", 1e-6, "si").unwrap();
         ureg.add_derived(
             DerivedDef::new("angstrom", "Å", &m)
-                .scale(1e-10)
+                .factor(1e-10)
                 .prefixes(&["si"]),
         )
         .unwrap();
@@ -940,7 +942,7 @@ mod resolve {
     #[test]
     fn accepts_symbol_only_names() {
         let mut ureg = mks_registry();
-        ureg.add_derived(DerivedDef::new("percent", "%", &DeltaUnit::dimensionless()).scale(0.01))
+        ureg.add_derived(DerivedDef::new("percent", "%", &DeltaUnit::dimensionless()).factor(0.01))
             .unwrap();
         assert_eq!(ureg.parse("%").unwrap(), ureg.parse("percent").unwrap());
     }
@@ -978,7 +980,7 @@ mod resolve {
     }
 
     #[test]
-    fn rejects_prefix_overflowing_stem_scale() {
+    fn rejects_prefix_overflowing_stem_numerical_factor() {
         let mut ureg = mks_registry();
         ureg.add_prefix("quetta", "Q", 1e30, "si").unwrap();
         let Some(Unit::Delta(m)) = ureg.get("m") else {
@@ -986,12 +988,12 @@ mod resolve {
         };
         ureg.add_derived(
             DerivedDef::new("giant", "gnt", &m)
-                .scale(1e300)
+                .factor(1e300)
                 .prefixes(&["si"]),
         )
         .unwrap();
         let result = ureg.parse("Qgnt");
-        let expected = UnitError::ScaleOutOfRange {
+        let expected = UnitError::NumericalFactorOutOfRange {
             unit: "quettagiant".into(),
         };
         assert_fails(result, &expected);

@@ -136,7 +136,7 @@ impl Unit {
 
     /// Builds a reusable [`Converter`] from readings in `self` to readings in `target`.
     ///
-    /// Delta units convert by scale only (`km/h → m/s`). Point units also shift the
+    /// Delta units convert by a factor only (`km/h → m/s`). Point units also shift the
     /// origin (`degC → degF`), and a delta unit is treated as an absolute reading on
     /// its own scale: `K → degC` maps `0` to `−273.15`. This also means that
     /// `delta_degC → degC` maps `10` to `−263.15`: whether a value is a reading or a
@@ -150,8 +150,8 @@ impl Unit {
     /// Returns [`UnitError::PartiallyCompatibleDimensions`] if they share a base signature
     /// but are different kinds (`N·m/rad` as torque → `J`); use
     /// [`converter_to_with`](Self::converter_to_with) to permit such pairs.
-    /// Returns [`UnitError::ScaleOutOfRange`] if either unit's scale relative to the base
-    /// units overflows or underflows.
+    /// Returns [`UnitError::NumericalFactorOutOfRange`] if either unit's numerical factor
+    /// relative to the base units overflows or underflows.
     /// Returns [`UnitError::ConversionOutOfRange`] if the conversion factor or offset is
     /// not representable.
     pub fn converter_to(&self, target: &Self) -> Result<Converter, UnitError> {
@@ -165,8 +165,9 @@ impl Unit {
     /// Partially compatible units have the same base signature but differ by a named
     /// dimensionless kind: `N·m/rad` (torque) and `J` (energy). Under a policy with
     /// [`CompatRule::Pair`](inchworm_dimensions::CompatRule::Pair) of torque and energy they
-    /// convert as if that kind were absent: the factor is the ratio of the units' scales relative
-    /// to base units, in which the base unit of the kind (the radian) counts as 1. So
+    /// convert as if that kind were absent: the factor is the ratio of the units' numerical
+    /// factors relative to base units, in which the base unit of the kind (the radian) counts
+    /// as 1. So
     /// `N·m/rad → J` has factor 1, and `N·m/° → J` has factor 180/π.
     ///
     /// [`converter_to`](Self::converter_to) is this method with [`CompatPolicy::strict`].

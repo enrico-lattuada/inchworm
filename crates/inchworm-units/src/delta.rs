@@ -12,7 +12,7 @@ use crate::{
     atom::{AtomKind, UnitAtom},
     atom_ids::check_same_registry,
     converter::{Endpoint, converter_between},
-    scale::Scale,
+    factor::Factor,
 };
 
 /// A composable unit: a reduced product of unit-atom powers with its cached
@@ -170,15 +170,16 @@ impl DeltaUnit {
     }
 }
 
-/// The scale of one atom relative to base units (`1 atom = scale × base`).
-fn expand_atom_scale(atom: &UnitAtom) -> Scale {
+/// The numerical factor of one atom relative to base units
+/// (`1 atom = numerical factor × base`).
+fn atom_numerical_factor(atom: &UnitAtom) -> Factor {
     match &atom.kind {
-        AtomKind::Base => Scale::ONE,
-        AtomKind::Derived(expansion) => expansion.scale(),
+        AtomKind::Base => Factor::ONE,
+        AtomKind::Derived(expansion) => expansion.numerical_factor(),
     }
 }
 
-/// The base units of one atom (`1 atom = scale × base`).
+/// The base units of one atom (`1 atom = numerical factor × base`).
 fn expand_atom_base(atom: &UnitAtom) -> DeltaUnit {
     match &atom.kind {
         AtomKind::Base => DeltaUnit::from_atom(atom),
@@ -271,26 +272,27 @@ impl std::ops::Div<DeltaUnit> for &DeltaUnit {
 
 // ---- transformation ----
 impl DeltaUnit {
-    /// Expands every factor's scale down to base units: `1 self = scale × base`.
+    /// The numerical factor of this unit relative to base units, the product of its factors'
+    /// numerical factors: `1 self = numerical factor × base`.
     ///
     /// # Errors
-    /// Returns [`UnitError::ScaleOutOfRange`] if the scale relative to the
-    /// base units overflows or underflows.
-    pub(crate) fn scale(&self) -> Result<Scale, UnitError> {
+    /// Returns [`UnitError::NumericalFactorOutOfRange`] if the numerical factor
+    /// relative to the base units overflows or underflows.
+    pub(crate) fn numerical_factor(&self) -> Result<Factor, UnitError> {
         self.factors
             .entries()
             .iter()
-            .try_fold(Scale::ONE, |scale, (atom, exp)| {
-                expand_atom_scale(atom)
+            .try_fold(Factor::ONE, |product, (atom, exp)| {
+                atom_numerical_factor(atom)
                     .checked_pow(*exp)
-                    .and_then(|s| scale.checked_mul(s))
+                    .and_then(|factor| product.checked_mul(factor))
             })
-            .ok_or_else(|| UnitError::ScaleOutOfRange {
+            .ok_or_else(|| UnitError::NumericalFactorOutOfRange {
                 unit: self.to_string(),
             })
     }
 
-    /// Expands every factor's base down to base units: `1 self = scale × base`.
+    /// Expands every factor's base down to base units: `1 self = numerical factor × base`.
     ///
     /// # Errors
     /// Returns [`UnitError::Dimension`] wrapping
@@ -305,16 +307,16 @@ impl DeltaUnit {
             })
     }
 
-    /// Expands every factor down to base units: `1 self = scale × base`.
+    /// Expands every factor down to base units: `1 self = numerical factor × base`.
     ///
     /// # Errors
     /// Returns [`UnitError::Dimension`] wrapping
     /// [`ExponentOverflow`](inchworm_dimensions::DimensionError::ExponentOverflow)
     /// if combining exponents overflows.
-    /// Returns [`UnitError::ScaleOutOfRange`] if the scale relative to the
-    /// base units overflows or underflows.
+    /// Returns [`UnitError::NumericalFactorOutOfRange`] if the numerical factor
+    /// relative to the base units overflows or underflows.
     pub fn to_base(&self) -> Result<(f64, Self), UnitError> {
-        Ok((self.scale()?.value(), self.base()?))
+        Ok((self.numerical_factor()?.value(), self.base()?))
     }
 }
 
@@ -322,7 +324,7 @@ impl DeltaUnit {
 impl DeltaUnit {
     /// Builds a reusable [`Converter`] from readings in `self` to readings in `target`.
     ///
-    /// Delta units convert by scale only (`km/h → m/s`).
+    /// Delta units convert by a factor only (`km/h → m/s`).
     ///
     /// # Errors
     ///
@@ -332,8 +334,8 @@ impl DeltaUnit {
     /// Returns [`UnitError::PartiallyCompatibleDimensions`] if they share a base signature
     /// but are different kinds (`N·m/rad` as torque → `J`); use
     /// [`converter_to_with`](Self::converter_to_with) to permit such pairs.
-    /// Returns [`UnitError::ScaleOutOfRange`] if either unit's scale relative to the base
-    /// units overflows or underflows.
+    /// Returns [`UnitError::NumericalFactorOutOfRange`] if either unit's numerical factor
+    /// relative to the base units overflows or underflows.
     /// Returns [`UnitError::ConversionOutOfRange`] if the conversion factor or offset is
     /// not representable.
     pub fn converter_to(&self, target: &Self) -> Result<Converter, UnitError> {
@@ -351,8 +353,9 @@ impl DeltaUnit {
     /// Partially compatible units have the same base signature but differ by a named
     /// dimensionless kind: `N·m/rad` (torque) and `J` (energy). Under a policy with
     /// [`CompatRule::Pair`](inchworm_dimensions::CompatRule::Pair) of torque and energy they
-    /// convert as if that kind were absent: the factor is the ratio of the units' scales relative
-    /// to base units, in which the base unit of the kind (the radian) counts as 1. So
+    /// convert as if that kind were absent: the factor is the ratio of the units' numerical
+    /// factors relative to base units, in which the base unit of the kind (the radian) counts
+    /// as 1. So
     /// `N·m/rad → J` has factor 1, and `N·m/° → J` has factor 180/π.
     ///
     /// [`converter_to`](Self::converter_to) is this method with [`CompatPolicy::strict`].
@@ -382,8 +385,8 @@ mod tests {
     use super::*;
     use crate::{
         UnitRegistryId,
-        scale::Scale,
-        test_utils::{assert_scale_close, errors_match, make_atom, make_derived_atom},
+        factor::Factor,
+        test_utils::{assert_factor_close, errors_match, make_atom, make_derived_atom},
     };
     use inchworm_dimensions::DimRegistry;
 
@@ -697,42 +700,45 @@ mod tests {
         registry_id: UnitRegistryId,
         symbol: &str,
         definition: &DeltaUnit,
-        scale: f64,
+        factor: f64,
     ) -> DeltaUnit {
         DeltaUnit::from_atom(&make_derived_atom(
             registry_id,
             symbol,
             definition,
-            Scale::new(scale).unwrap(),
+            Factor::new(factor).unwrap(),
         ))
     }
 
-    mod scale {
+    mod numerical_factor {
         use super::*;
 
         #[test]
-        fn base_unit_has_scale_one() {
+        fn base_unit_has_numerical_factor_one() {
             let m = mks().m;
-            assert_eq!(m.scale().unwrap(), Scale::ONE);
+            assert_eq!(m.numerical_factor().unwrap(), Factor::ONE);
         }
 
         #[test]
-        fn multiplies_factor_scales() {
+        fn multiplies_numerical_factors() {
             let Mks {
                 m, s, registry_id, ..
             } = mks();
             let km = derive(registry_id, "km", &m, 1e3);
             let h = derive(registry_id, "h", &s, 3600.0);
             let km_per_hour = km.try_div(&h).unwrap();
-            assert_scale_close(km_per_hour.scale().unwrap().value(), 1e3 / 3600.0);
+            assert_factor_close(
+                km_per_hour.numerical_factor().unwrap().value(),
+                1e3 / 3600.0,
+            );
         }
 
         #[test]
-        fn raises_factor_scale_to_exponent() {
+        fn raises_numerical_factor_to_exponent() {
             let Mks { m, registry_id, .. } = mks();
             let km = derive(registry_id, "km", &m, 1e3);
             let km2 = km.try_pow(Exp::int(2)).unwrap();
-            assert_scale_close(km2.scale().unwrap().value(), 1e6);
+            assert_factor_close(km2.numerical_factor().unwrap().value(), 1e6);
         }
 
         #[test]
@@ -740,8 +746,8 @@ mod tests {
             let Mks { m, registry_id, .. } = mks();
             let huge = derive(registry_id, "huge", &m, 1e200);
             let squared = huge.try_pow(Exp::int(2)).unwrap();
-            let actual = squared.scale().unwrap_err();
-            let expected = UnitError::ScaleOutOfRange {
+            let actual = squared.numerical_factor().unwrap_err();
+            let expected = UnitError::NumericalFactorOutOfRange {
                 unit: squared.to_string(),
             };
             assert!(errors_match(&actual, &expected));
@@ -769,30 +775,30 @@ mod tests {
         fn derived_unit_expands_to_its_definition() {
             let Mks { m, registry_id, .. } = mks();
             let km = derive(registry_id, "km", &m, 1e3);
-            let (scale, base) = km.to_base().unwrap();
-            assert_scale_close(scale, 1e3);
+            let (factor, base) = km.to_base().unwrap();
+            assert_factor_close(factor, 1e3);
             assert_eq!(base, m);
         }
 
         #[test]
-        fn chained_definitions_multiply_scales() {
+        fn chained_definitions_multiply_numerical_factors() {
             let Mks {
                 kg, registry_id, ..
             } = mks();
             let g = derive(registry_id, "g", &kg, 1e-3);
             let mg = derive(registry_id, "mg", &g, 1e-3);
-            let (scale, base) = mg.to_base().unwrap();
-            assert_scale_close(scale, 1e-6);
+            let (factor, base) = mg.to_base().unwrap();
+            assert_factor_close(factor, 1e-6);
             assert_eq!(base, kg);
         }
 
         #[test]
-        fn exponent_applies_to_scale_and_base() {
+        fn exponent_applies_to_numerical_factor_and_base() {
             let Mks { m, registry_id, .. } = mks();
             let km = derive(registry_id, "km", &m, 1e3);
             let km2 = km.try_pow(Exp::int(2)).unwrap();
-            let (scale, base) = km2.to_base().unwrap();
-            assert_scale_close(scale, 1e6);
+            let (factor, base) = km2.to_base().unwrap();
+            assert_factor_close(factor, 1e6);
             assert_eq!(base, m.try_pow(Exp::int(2)).unwrap());
         }
 
@@ -804,8 +810,8 @@ mod tests {
             let km = derive(registry_id, "km", &m, 1e3);
             let h = derive(registry_id, "h", &s, 3600.0);
             let km_per_hour = km.try_div(&h).unwrap();
-            let (scale, base) = km_per_hour.to_base().unwrap();
-            assert_scale_close(scale, 1e3 / 3600.0);
+            let (factor, base) = km_per_hour.to_base().unwrap();
+            assert_factor_close(factor, 1e3 / 3600.0);
             assert_eq!(base, m.try_div(&s).unwrap());
         }
 
@@ -817,8 +823,8 @@ mod tests {
                 &DeltaUnit::dimensionless(),
                 0.01,
             );
-            let (scale, base) = percent.to_base().unwrap();
-            assert_scale_close(scale, 0.01);
+            let (factor, base) = percent.to_base().unwrap();
+            assert_factor_close(factor, 0.01);
             assert_eq!(base, DeltaUnit::dimensionless());
         }
 
@@ -851,18 +857,18 @@ mod tests {
                 let mut unit_reg = UnitRegistry::new("test-ureg", dim_reg);
                 unit_reg.add_base(BaseDef::new("m", "m", &length)).unwrap()
             };
-            let (scale, base) = m.to_base().unwrap();
-            assert_scale_close(scale, 1.0);
+            let (factor, base) = m.to_base().unwrap();
+            assert_factor_close(factor, 1.0);
             assert_eq!(base, m);
         }
 
         #[test]
-        fn rejects_out_of_range_product_scale() {
+        fn rejects_out_of_range_numerical_factor() {
             let Mks { m, registry_id, .. } = mks();
             let huge = derive(registry_id, "huge", &m, 1e200);
             let squared = huge.try_pow(Exp::int(2)).unwrap();
             let actual = squared.to_base().unwrap_err();
-            let expected = UnitError::ScaleOutOfRange {
+            let expected = UnitError::NumericalFactorOutOfRange {
                 unit: squared.to_string(),
             };
             assert!(errors_match(&actual, &expected));
@@ -1009,14 +1015,14 @@ mod tests {
             }
 
             #[test]
-            fn scale_is_homomorphic(a in factors(), b in factors()) {
+            fn numerical_factor_is_homomorphic(a in factors(), b in factors()) {
                 let ureg = mks_registry();
                 let a = build(&ureg, &a);
                 let b = build(&ureg, &b);
-                let (scale_ab, _) = a.try_mul(&b).unwrap().to_base().unwrap();
-                let (scale_a, _) = a.to_base().unwrap();
-                let (scale_b, _) = b.to_base().unwrap();
-                assert_scale_close(scale_ab, scale_a * scale_b);
+                let (factor_ab, _) = a.try_mul(&b).unwrap().to_base().unwrap();
+                let (factor_a, _) = a.to_base().unwrap();
+                let (factor_b, _) = b.to_base().unwrap();
+                assert_factor_close(factor_ab, factor_a * factor_b);
             }
         }
     }

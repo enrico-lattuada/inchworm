@@ -63,22 +63,22 @@ pub enum UnitError {
         right: UnitRegistryId,
     },
 
-    /// `name`'s scale must be positive, finite, and not subnormal.
+    /// `name`'s factor must be positive, finite, and not subnormal.
     #[error(
-        "name `{name}`'s scale (`{scale}`) in registry `{registry}` must be \
+        "name `{name}`'s factor (`{factor}`) in registry `{registry}` must be \
         positive, finite, and not subnormal"
     )]
-    InvalidScale {
+    InvalidFactor {
         name: String,
         registry: String,
-        scale: f64,
+        factor: f64,
     },
 
-    /// `unit`'s scale relative to the base units is not a positive finite `f64`:
-    /// combining its factors' scales overflowed to infinity or underflowed below
-    /// the smallest normal `f64`.
-    #[error("scale of unit `{unit}` relative to the base units overflows or underflows")]
-    ScaleOutOfRange { unit: String },
+    /// `unit`'s numerical factor relative to the base units is not a positive finite `f64`:
+    /// the product of its factors' numerical factors overflowed to infinity or underflowed
+    /// below the smallest normal `f64`.
+    #[error("numerical factor of unit `{unit}` relative to the base units overflows or underflows")]
+    NumericalFactorOutOfRange { unit: String },
 
     /// `name` is a point unit (a reading such as `degC`), which cannot be multiplied, divided,
     /// or raised to a power. For a rate such as `degC/min`, use the delta unit: `K/min`.
@@ -160,7 +160,7 @@ pub enum UnitError {
     PartiallyCompatibleDimensions { left: Dimension, right: Dimension },
 
     /// The conversion from `from` to `to` is not representable: the ratio of the
-    /// two units' scales overflows or underflows, or the offset between their
+    /// two units' numerical factors overflows or underflows, or the offset between their
     /// origins is not finite. Each unit is valid on its own; only the pair is out of range.
     #[error("conversion from `{from}` to `{to}` overflows or underflows")]
     ConversionOutOfRange { from: String, to: String },

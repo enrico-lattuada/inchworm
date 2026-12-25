@@ -43,7 +43,7 @@ def test_derived_units_from_units_or_expressions(mechanics: UnitRegistry):
     joule = mechanics.add_derived("joule", "J", "N m")
     assert joule.dimension == mechanics.parse("kg*m^2/s^2").dimension
     furlong = mechanics.add_derived("furlong", "fur", "201.168 m")
-    mile = mechanics.add_derived("mile", "mi", furlong, scale=8)
+    mile = mechanics.add_derived("mile", "mi", furlong, factor=8)
     assert converts(mechanics, 1.0, "mi", "km") == pytest.approx(1.609344)
     assert mile == mechanics.parse("mi")
 
@@ -72,7 +72,7 @@ def test_definition_errors(mechanics: UnitRegistry):
     with pytest.raises(UnitError, match="point unit"):
         mechanics.add_point("degree_Fahrenheit", "degF", celsius, 32.0)
     with pytest.raises(UnitError, match="point unit"):
-        mechanics.add_derived("double_celsius", "ddegC", celsius, scale=2)
+        mechanics.add_derived("double_celsius", "ddegC", celsius, factor=2)
     with pytest.raises(UnitError, match="unknown unit"):
         mechanics.add_derived("thing", "thing", "2 foo")
     with pytest.raises(TypeError):

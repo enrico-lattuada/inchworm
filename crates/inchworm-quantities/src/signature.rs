@@ -108,7 +108,7 @@ pub enum Requirement<'s> {
     /// A unit convertible to this one, converted to it: `1` for `exp` (`5 %` becomes `0.05`).
     ConvertedTo(Unit),
     /// A dimensionless unit of any kind, converted to the coherent unit of its kind (its base
-    /// units, with scale 1): `sin` takes `90°` as `π/2 rad`, and `50 %` as `0.5`.
+    /// units, with factor 1): `sin` takes `90°` as `π/2 rad`, and `50 %` as `0.5`.
     AnyDimensionless,
 }
 
@@ -311,7 +311,7 @@ fn is_reading(unit: &Unit) -> bool {
     matches!(unit, Unit::Point(_))
 }
 
-/// The coherent unit of `unit`'s kind, its base units with scale 1 (`rad` for `°`, `1` for `%`),
+/// The coherent unit of `unit`'s kind, its base units with factor 1 (`rad` for `°`, `1` for `%`),
 /// if `unit` is dimensionless.
 fn coherent_dimensionless(unit: &Unit) -> Result<Unit, QuantityError> {
     if !unit.dimension().has_dimensionless_signature() {
@@ -574,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn a_conversion_normalises_the_scale() {
+    fn a_conversion_normalises_the_numerical_factor() {
         let ureg = test_registry();
         let exp = converted_to_number(unit(&ureg, "1"));
         let plan = plan_in(&exp, &ureg, &["m/km"], &CompatPolicy::strict()).unwrap();

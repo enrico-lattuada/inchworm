@@ -38,9 +38,9 @@ fn mks() -> UnitRegistry {
         .add_base(BaseDef::new("radian", "rad", &plane_angle).prefixes(&["si"]))
         .unwrap();
     let pi = std::f64::consts::PI;
-    ureg.add_derived(DerivedDef::new("degree", "deg", &rad).scale(pi / 180.0))
+    ureg.add_derived(DerivedDef::new("degree", "deg", &rad).factor(pi / 180.0))
         .unwrap();
-    ureg.add_derived(DerivedDef::new("hour", "h", &s).scale(3600.0))
+    ureg.add_derived(DerivedDef::new("hour", "h", &s).factor(3600.0))
         .unwrap();
     let m2 = m.try_pow(Exp::int(2)).unwrap();
     let s2 = s.try_pow(Exp::int(2)).unwrap();
@@ -49,7 +49,7 @@ fn mks() -> UnitRegistry {
         .unwrap();
     let delta_deg_fahrenheit = ureg
         .add_derived(
-            DerivedDef::new("delta_deg_Fahrenheit", "delta_degF", &kelvin).scale(5.0 / 9.0),
+            DerivedDef::new("delta_deg_Fahrenheit", "delta_degF", &kelvin).factor(5.0 / 9.0),
         )
         .unwrap();
     ureg.add_point(PointDef::new("degree_Celsius", "degC", &kelvin, 273.15))

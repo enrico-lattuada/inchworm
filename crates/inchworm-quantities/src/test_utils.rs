@@ -32,7 +32,7 @@ pub(crate) fn test_registry() -> UnitRegistry {
         .add_base(BaseDef::new("kelvin", "K", &temperature))
         .unwrap();
     let delta_degf = ureg
-        .add_derived(DerivedDef::new("delta_degF", "delta_degF", &kelvin).scale(5.0 / 9.0))
+        .add_derived(DerivedDef::new("delta_degF", "delta_degF", &kelvin).factor(5.0 / 9.0))
         .unwrap();
     ureg.add_point(PointDef::new("degree_Celsius", "degC", &kelvin, 273.15))
         .unwrap();

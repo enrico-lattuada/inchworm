@@ -107,7 +107,7 @@ impl<M: Magnitude> Quantity<M> {
     /// # Errors
     ///
     /// Returns [`QuantityError::Unit`] if the conversion to the preferred unit fails, such as
-    /// when its scale ratio is out of range.
+    /// when the conversion factor is out of range.
     pub fn to_preferred(&self, system: &System) -> Result<Quantity<M::Output>, QuantityError> {
         let target = match &self.unit {
             Unit::Delta(delta) => system.preferred_for(delta.dimension()).map_or_else(

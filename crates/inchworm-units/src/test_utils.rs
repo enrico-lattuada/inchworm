@@ -4,7 +4,7 @@ use crate::{
     BaseDef, DeltaUnit, DerivedDef, PointDef, Unit, UnitError, UnitId, UnitRegistry,
     UnitRegistryId,
     atom::{AtomData, AtomKind, Expansion, PointAtom, PointData, UnitAtom},
-    scale::Scale,
+    factor::Factor,
 };
 
 use proptest::prelude::*;
@@ -33,7 +33,7 @@ pub(crate) fn make_derived_atom(
     registry_id: UnitRegistryId,
     symbol: &str,
     definition: &DeltaUnit,
-    scale: Scale,
+    factor: Factor,
 ) -> UnitAtom {
     let data = AtomData {
         id: UnitId::next(),
@@ -42,7 +42,9 @@ pub(crate) fn make_derived_atom(
         symbol: symbol.into(),
         dimension: definition.dimension().clone(),
         prefix_families: Box::default(),
-        kind: AtomKind::Derived(Box::new(Expansion::new(symbol, definition, scale).unwrap())),
+        kind: AtomKind::Derived(Box::new(
+            Expansion::new(symbol, definition, factor).unwrap(),
+        )),
         aliases: Box::default(),
     };
     UnitAtom::new(data)
@@ -86,7 +88,7 @@ fn is_close(a: f64, b: f64, rtol: f64) -> bool {
 }
 
 #[track_caller]
-pub(crate) fn assert_scale_close(actual: f64, expected: f64) {
+pub(crate) fn assert_factor_close(actual: f64, expected: f64) {
     let is_close = is_close(actual, expected, 1e-12);
     assert!(is_close, "{actual} is not close to {expected}")
 }
@@ -108,11 +110,11 @@ pub(crate) fn parse_delta(ureg: &UnitRegistry, expr: &str) -> DeltaUnit {
 }
 
 #[track_caller]
-pub(crate) fn assert_expands_to(ureg: &UnitRegistry, expr: &str, scale: f64, base: &str) {
-    let (actual_scale, actual_base) = parse_delta(ureg, expr).to_base().unwrap();
+pub(crate) fn assert_expands_to(ureg: &UnitRegistry, expr: &str, factor: f64, base: &str) {
+    let (actual_factor, actual_base) = parse_delta(ureg, expr).to_base().unwrap();
     assert!(
-        is_close(actual_scale, scale, 1e-12),
-        "`{expr}` expands with scale {actual_scale}, expected {scale}"
+        is_close(actual_factor, factor, 1e-12),
+        "`{expr}` expands with factor {actual_factor}, expected {factor}"
     );
     assert_eq!(
         actual_base,
@@ -275,24 +277,24 @@ pub(crate) fn errors_match(actual: &UnitError, expected: &UnitError) -> bool {
                 },
             ) => left == expected_left && right == expected_right,
             (
-                UnitError::InvalidScale {
+                UnitError::InvalidFactor {
                     name,
                     registry,
-                    scale,
+                    factor,
                 },
-                UnitError::InvalidScale {
+                UnitError::InvalidFactor {
                     name: expected_name,
                     registry: expected_registry,
-                    scale: expected_scale,
+                    factor: expected_factor,
                 },
             ) => {
                 name == expected_name
                     && registry == expected_registry
-                    && is_close(*scale, *expected_scale, 0.0)
+                    && is_close(*factor, *expected_factor, 0.0)
             }
             (
-                UnitError::ScaleOutOfRange { unit },
-                UnitError::ScaleOutOfRange {
+                UnitError::NumericalFactorOutOfRange { unit },
+                UnitError::NumericalFactorOutOfRange {
                     unit: expected_unit,
                 },
             ) => unit == expected_unit,
@@ -466,9 +468,9 @@ pub(crate) fn mks_registry() -> UnitRegistry {
         .add_base(BaseDef::new("radian", "rad", &plane_angle).prefixes(&["si"]))
         .unwrap();
     let pi = std::f64::consts::PI;
-    ureg.add_derived(DerivedDef::new("degree", "deg", &rad).scale(pi / 180.0))
+    ureg.add_derived(DerivedDef::new("degree", "deg", &rad).factor(pi / 180.0))
         .unwrap();
-    ureg.add_derived(DerivedDef::new("hour", "h", &s).scale(3600.0))
+    ureg.add_derived(DerivedDef::new("hour", "h", &s).factor(3600.0))
         .unwrap();
     let m2 = m.try_pow(Exp::int(2)).unwrap();
     let s2 = s.try_pow(Exp::int(2)).unwrap();
@@ -477,7 +479,7 @@ pub(crate) fn mks_registry() -> UnitRegistry {
         .unwrap();
     let delta_deg_fahrenheit = ureg
         .add_derived(
-            DerivedDef::new("delta_deg_Fahrenheit", "delta_degF", &kelvin).scale(5.0 / 9.0),
+            DerivedDef::new("delta_deg_Fahrenheit", "delta_degF", &kelvin).factor(5.0 / 9.0),
         )
         .unwrap();
     ureg.add_point(PointDef::new("degree_Celsius", "degC", &kelvin, 273.15))

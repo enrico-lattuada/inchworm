@@ -98,34 +98,34 @@ pub(crate) enum Definition {
     Expr(String),
 }
 
-/// The definition of a derived unit, `1 unit = scale × definition`, for
+/// The definition of a derived unit, `1 unit = factor × definition`, for
 /// [`UnitRegistry::add_derived`](crate::UnitRegistry::add_derived).
 #[derive(Debug, Clone)]
 pub struct DerivedDef {
     name: Box<str>,
     symbol: Box<str>,
     definition: Definition,
-    scale: f64,
+    factor: f64,
     prefix_families: Vec<Box<str>>,
     aliases: Vec<Box<str>>,
 }
 
 impl DerivedDef {
-    /// A derived unit named `name`/`symbol`, defined as `definition`; scale `1`, not prefixable.
+    /// A derived unit named `name`/`symbol`, defined as `definition`; factor `1`, not prefixable.
     #[must_use]
     pub fn new(name: &str, symbol: &str, definition: &DeltaUnit) -> Self {
         Self {
             name: name.into(),
             symbol: symbol.into(),
             definition: Definition::Unit(definition.clone()),
-            scale: 1.0,
+            factor: 1.0,
             prefix_families: Vec::new(),
             aliases: Vec::new(),
         }
     }
 
     /// A derived unit named `name`/`symbol`, defined by the unit expression `expr`
-    /// (`"kg*m^2/s^2"`); scale `1`, not prefixable.
+    /// (`"kg*m^2/s^2"`); factor `1`, not prefixable.
     ///
     /// `expr` is parsed when the definition is added, against that registry.
     #[must_use]
@@ -134,16 +134,16 @@ impl DerivedDef {
             name: name.into(),
             symbol: symbol.into(),
             definition: Definition::Expr(expr.to_string()),
-            scale: 1.0,
+            factor: 1.0,
             prefix_families: Vec::new(),
             aliases: Vec::new(),
         }
     }
 
-    /// The factor in `1 unit = scale × definition` (`1e3` for `km` from `m`). Default: `1.0`.
+    /// The factor in `1 unit = factor × definition` (`1e3` for `km` from `m`). Default: `1.0`.
     #[must_use]
-    pub fn scale(self, scale: f64) -> Self {
-        Self { scale, ..self }
+    pub fn factor(self, factor: f64) -> Self {
+        Self { factor, ..self }
     }
 
     /// The prefix families the unit takes, as a union (`kJ` from `J` when the family of
@@ -178,8 +178,8 @@ impl DerivedDef {
         &self.definition
     }
 
-    pub(crate) fn scale_factor(&self) -> f64 {
-        self.scale
+    pub(crate) fn numerical_factor(&self) -> f64 {
+        self.factor
     }
 
     pub(crate) fn prefix_families(&self) -> &[Box<str>] {
@@ -270,7 +270,7 @@ mod tests {
         for def in [&from_unit, &from_expr] {
             assert_eq!(def.name(), "name");
             assert_eq!(def.symbol(), "sym");
-            assert_eq!(def.scale_factor(), 1.0);
+            assert_eq!(def.numerical_factor(), 1.0);
             assert!(def.prefix_families().is_empty());
             assert!(def.aliases().is_empty());
         }
@@ -279,11 +279,11 @@ mod tests {
     }
 
     #[test]
-    fn scale_replaces() {
+    fn factor_replaces() {
         let def = DerivedDef::new("name", "sym", &DeltaUnit::dimensionless())
-            .scale(2.0)
-            .scale(3.0);
-        assert_eq!(def.scale_factor(), 3.0);
+            .factor(2.0)
+            .factor(3.0);
+        assert_eq!(def.numerical_factor(), 3.0);
     }
 
     #[test]
