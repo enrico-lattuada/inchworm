@@ -2,6 +2,7 @@
 //! and the only place unit invariants are checked.
 
 mod bases;
+mod name_table;
 mod prefix_table;
 mod prefixed_cache;
 mod systems;
@@ -22,6 +23,7 @@ use crate::{
 };
 
 use bases::{AxisError, Bases};
+use name_table::Named;
 use prefix_table::{Prefix, PrefixTable};
 use prefixed_cache::PrefixedCache;
 use systems::{Systems, check_units};
