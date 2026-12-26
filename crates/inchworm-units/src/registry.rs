@@ -149,15 +149,18 @@ impl UnitRegistry {
     /// # Errors
     ///
     /// Returns [`UnitError::DefinitionFile`] if the source is not valid TOML, does not match the
-    /// schema, or has an unsupported schema version.
+    /// schema, has an unsupported schema version, or has a scale with only one of `reference`
+    /// and `zero`.
     /// Returns [`UnitError::CyclicDefinition`] if definitions refer to each other in a cycle.
     /// Returns [`UnitError::Dimension`] wrapping
     /// [`UnknownDimension`](inchworm_dimensions::DimensionError::UnknownDimension) if a base
     /// unit's dimension is not in `dims`.
+    /// Returns [`UnitError::UnknownScale`] if a scale's `reference` names no scale of the file.
     /// Returns any error of [`add_prefix`](Self::add_prefix), [`add_base`](Self::add_base),
-    /// [`add_derived`](Self::add_derived), or [`add_point`](Self::add_point) for an entry,
-    /// such as [`UnitError::DuplicateName`] or [`UnitError::UnknownUnit`]; a point unit's
-    /// `delta` that is itself a point unit is [`UnitError::NotComposable`].
+    /// [`add_derived`](Self::add_derived), [`add_point`](Self::add_point), or
+    /// [`add_scale`](Self::add_scale) for an entry, such as [`UnitError::DuplicateName`] or
+    /// [`UnitError::UnknownUnit`]; a point unit's `delta` that is itself a point unit is
+    /// [`UnitError::NotComposable`].
     #[cfg(feature = "toml")]
     pub fn from_toml_str(src: &str, dims: impl Into<Arc<DimRegistry>>) -> Result<Self, UnitError> {
         load_registry(src, dims)
@@ -169,15 +172,18 @@ impl UnitRegistry {
     ///
     /// Returns [`UnitError::Io`] if the file cannot be read.
     /// Returns [`UnitError::DefinitionFile`] if the file is not UTF-8, is not valid TOML, does
-    /// not match the schema, or has an unsupported schema version.
+    /// not match the schema, has an unsupported schema version, or has a scale with only one of
+    /// `reference` and `zero`.
     /// Returns [`UnitError::CyclicDefinition`] if definitions refer to each other in a cycle.
     /// Returns [`UnitError::Dimension`] wrapping
     /// [`UnknownDimension`](inchworm_dimensions::DimensionError::UnknownDimension) if a base
     /// unit's dimension is not in `dims`.
+    /// Returns [`UnitError::UnknownScale`] if a scale's `reference` names no scale of the file.
     /// Returns any error of [`add_prefix`](Self::add_prefix), [`add_base`](Self::add_base),
-    /// [`add_derived`](Self::add_derived), or [`add_point`](Self::add_point) for an entry,
-    /// such as [`UnitError::DuplicateName`] or [`UnitError::UnknownUnit`]; a point unit's
-    /// `delta` that is itself a point unit is [`UnitError::NotComposable`].
+    /// [`add_derived`](Self::add_derived), [`add_point`](Self::add_point), or
+    /// [`add_scale`](Self::add_scale) for an entry, such as [`UnitError::DuplicateName`] or
+    /// [`UnitError::UnknownUnit`]; a point unit's `delta` that is itself a point unit is
+    /// [`UnitError::NotComposable`].
     #[cfg(feature = "toml")]
     pub fn from_toml_file(
         path: &std::path::Path,

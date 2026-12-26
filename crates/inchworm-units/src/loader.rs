@@ -5,7 +5,7 @@ use inchworm_dimensions::__private::topological_order;
 use inchworm_dimensions::{DimRegistry, DimensionError};
 
 use crate::{
-    BaseDef, DeltaUnit, DerivedDef, PointDef, System, Unit, UnitError, UnitRegistry,
+    BaseDef, DeltaUnit, DerivedDef, PointDef, ScaleDef, System, Unit, UnitError, UnitRegistry,
     fold::lookup_key, parse::idents,
 };
 
@@ -33,6 +33,9 @@ pub(crate) struct UnitFile {
     /// `[point]` entries.
     #[serde(default)]
     pub point: BTreeMap<String, PointEntry>,
+    /// `[scale]` entries.
+    #[serde(default)]
+    pub scale: BTreeMap<String, ScaleEntry>,
     /// `[system.<name>]` entries.
     #[serde(default)]
     pub system: BTreeMap<String, SystemEntry>,
@@ -99,6 +102,23 @@ pub(crate) struct SystemEntry {
     /// The preferred units, one per dimension.
     #[serde(default)]
     pub preferred: Vec<String>,
+}
+
+/// A `[scale]` entry. `reference` and `zero` come together; a scale with neither is a root.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ScaleEntry {
+    pub symbol: String,
+    /// A unit expression: the unit of a difference between two values on the scale.
+    pub unit: String,
+    /// The name, symbol, or an alias of the scale this one places its zero on.
+    #[serde(default)]
+    pub reference: Option<String>,
+    /// The value on the reference scale, in the reference's unit, at this scale's zero.
+    #[serde(default)]
+    pub zero: Option<f64>,
+    #[serde(default)]
+    pub aliases: Vec<String>,
 }
 
 /// Deserializes `src` and checks its schema version.
@@ -205,6 +225,108 @@ fn point_def(
         .aliases
         .iter()
         .fold(def, |def, alias| def.alias(alias)))
+}
+
+/// The definition of the scale `name`. The scale `entry` refers to must already be registered.
+///
+/// # Errors
+///
+/// Returns [`UnitError::DefinitionFile`] if `entry` has a `reference` without a `zero`, or a
+/// `zero` without a `reference`.
+/// Returns [`UnitError::UnknownScale`] if `reference` names no registered scale.
+/// Returns any error of parsing `unit`, such as [`UnitError::UnknownUnit`].
+fn scale_def(
+    registry: &UnitRegistry,
+    name: &str,
+    entry: &ScaleEntry,
+) -> Result<ScaleDef, UnitError> {
+    let unit = delta_unit(registry, &entry.unit)?;
+    let def = match (entry.reference.as_deref(), entry.zero) {
+        (None, None) => ScaleDef::root(name, &entry.symbol, &unit),
+        (Some(reference), Some(zero)) => {
+            let Some(reference_scale) = registry.scale(reference) else {
+                return Err(UnitError::UnknownScale {
+                    name: reference.into(),
+                    registry: registry.name().into(),
+                });
+            };
+            ScaleDef::new(name, &entry.symbol, &unit, &reference_scale, zero)
+        }
+        (Some(_), None) => {
+            return Err(UnitError::DefinitionFile(format!(
+                "scale `{name}` has a `reference` and no `zero`: give both, or neither for a root"
+            )));
+        }
+        (None, Some(_)) => {
+            return Err(UnitError::DefinitionFile(format!(
+                "scale `{name}` has a `zero` and no `reference`: give both, or neither for a root"
+            )));
+        }
+    };
+    Ok(entry
+        .aliases
+        .iter()
+        .fold(def, |def, alias| def.alias(alias)))
+}
+
+/// The names of `scales`, each after the scale its `reference` names.
+///
+/// A `reference` that names no scale of the file puts its scale after nothing: defining the
+/// scale reports it.
+///
+/// # Errors
+///
+/// Returns [`UnitError::DuplicateName`] if two entries share an identifier, look-alikes folded.
+/// Returns [`UnitError::CyclicDefinition`] if scales refer to each other in a cycle.
+fn scale_order(
+    scales: &BTreeMap<String, ScaleEntry>,
+    registry: &str,
+) -> Result<Vec<String>, UnitError> {
+    let mut index = HashMap::new();
+    for (name, entry) in scales {
+        let idents = [name.as_str(), entry.symbol.as_str()]
+            .into_iter()
+            .chain(entry.aliases.iter().map(String::as_str));
+        for ident in idents {
+            if let Some(other) = index.insert(lookup_key(ident).into_owned(), name)
+                && other != name
+            {
+                return Err(UnitError::DuplicateName {
+                    name: ident.into(),
+                    registry: registry.into(),
+                });
+            }
+        }
+    }
+    let graph = scales
+        .iter()
+        .map(|(name, entry)| {
+            let referred = entry
+                .reference
+                .as_deref()
+                .and_then(|reference| index.get(lookup_key(reference).as_ref()))
+                .map(|&referred| referred.to_string());
+            (name.clone(), referred.into_iter().collect())
+        })
+        .collect();
+    topological_order(&graph).map_err(|names| UnitError::CyclicDefinition { names })
+}
+
+/// Adds every scale of `scales` to `registry`, each after the scale its `reference` names.
+///
+/// # Errors
+///
+/// Returns any error of [`scale_order`], [`scale_def`], or
+/// [`add_scale`](UnitRegistry::add_scale).
+fn add_scales(
+    registry: &mut UnitRegistry,
+    scales: &BTreeMap<String, ScaleEntry>,
+) -> Result<(), UnitError> {
+    for name in scale_order(scales, registry.name())? {
+        let def = scale_def(registry, &name, &scales[&name])?;
+        registry.add_scale(def)?;
+    }
+    Ok(())
 }
 
 fn system(registry: &UnitRegistry, name: &str, entry: &SystemEntry) -> Result<System, UnitError> {
@@ -359,6 +481,7 @@ pub(crate) fn load_registry(
             }
         }
     }
+    add_scales(&mut ureg, &file.scale)?;
     for (name, entry) in &file.system {
         ureg.add_system(system(&ureg, name, entry)?)?;
     }
@@ -397,6 +520,9 @@ mod tests {
 
                 [point]
                 degree_Celsius = {{ symbol = "degC", delta = "K", offset = 273.15, aliases = ["celsius"] }}
+
+                [scale]
+                above_airfield = {{ symbol = "aal", unit = "ft", reference = "altitude", zero = 250.0, aliases = ["height"] }}
                 "#
             );
             let file = parse_file(&src).unwrap();
@@ -424,6 +550,13 @@ mod tests {
             assert_eq!(celsius.delta, "K");
             assert_eq!(celsius.offset, 273.15);
             assert_eq!(celsius.aliases, ["celsius"]);
+
+            let above_airfield = &file.scale["above_airfield"];
+            assert_eq!(above_airfield.symbol, "aal");
+            assert_eq!(above_airfield.unit, "ft");
+            assert_eq!(above_airfield.reference.as_deref(), Some("altitude"));
+            assert_eq!(above_airfield.zero, Some(250.0));
+            assert_eq!(above_airfield.aliases, ["height"]);
         }
 
         #[test]
@@ -438,6 +571,9 @@ mod tests {
 
                 [point]
                 degree_Celsius = {{ symbol = "degC", delta = "K", offset = 273.15 }}
+
+                [scale]
+                altitude = {{ symbol = "alt", unit = "m" }}
                 "#
             );
             let file = parse_file(&src).unwrap();
@@ -449,6 +585,10 @@ mod tests {
             assert!(hour.prefixes.is_empty());
             assert!(hour.aliases.is_empty());
             assert!(file.point["degree_Celsius"].aliases.is_empty());
+            let altitude = &file.scale["altitude"];
+            assert!(altitude.reference.is_none());
+            assert!(altitude.zero.is_none());
+            assert!(altitude.aliases.is_empty());
         }
 
         #[test]
@@ -458,6 +598,8 @@ mod tests {
             assert!(file.base.is_empty());
             assert!(file.derived.is_empty());
             assert!(file.point.is_empty());
+            assert!(file.scale.is_empty());
+            assert!(file.system.is_empty());
         }
 
         #[test]
@@ -470,9 +612,10 @@ mod tests {
                 hour = { symbol = "h", definition = "s", scale = 3600.0 }"#,
                 r#"[point]
                 degC = { symbol = "degC", delta = "K", offset = 273.15, origin = 0.0 }"#,
-                // The Step 2.7 draft's single list of units is not a section.
                 r#"[unit]
                 meter = { symbol = "m" }"#,
+                r#"[scale]
+                altitude = { symbol = "alt", unit = "m", offset = 0.0 }"#,
             ];
             for body in cases {
                 let src = format!("{HEADER}\n{body}\n");
@@ -492,6 +635,8 @@ mod tests {
                 meter = { symbol = "m" }"#, // no dimension
                 r#"[point]
                 degC = { symbol = "degC", delta = "K" }"#, // no offset
+                r#"[scale]
+                altitude = { symbol = "alt" }"#, // no unit
             ];
             for body in cases {
                 let src = format!("{HEADER}\n{body}\n");
@@ -923,6 +1068,225 @@ mod tests {
                 registry: "test-ureg".into(),
             };
             assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        /// `m`, `s`, and `ft`, the units of the scale tests.
+        const LENGTHS: &str = r#"
+[base]
+meter = { symbol = "m", dimension = "length" }
+second = { symbol = "s", dimension = "time" }
+
+[derived]
+foot = { symbol = "ft", definition = "0.3048 m" }
+"#;
+
+        /// Loads the `[scale]` entries `scales` with the units of [`LENGTHS`].
+        fn load_scales(scales: &str) -> Result<UnitRegistry, UnitError> {
+            load(&format!("{LENGTHS}\n[scale]\n{scales}"))
+        }
+
+        /// The error loading the `[scale]` entries `scales` fails with.
+        fn load_scales_err(scales: &str) -> UnitError {
+            load_scales(scales).err().expect("the load should fail")
+        }
+
+        #[test]
+        fn loads_scales() {
+            let ureg = load_scales(
+                r#"
+        altitude = { symbol = "alt", unit = "m", aliases = ["elevation"] }
+        above_airfield = { symbol = "aal", unit = "ft", reference = "altitude", zero = 250.0 }
+        "#,
+            )
+            .unwrap();
+            let altitude = ureg.scale("elevation").unwrap();
+            assert_eq!(altitude.name(), "altitude");
+            assert_eq!(altitude.symbol(), "alt");
+            assert!(altitude.is_root());
+            let above_airfield = ureg.scale("aal").unwrap();
+            assert_eq!(above_airfield.unit(), &delta_unit(&ureg, "ft").unwrap());
+            assert_eq!(above_airfield.reference(), Some(altitude.clone()));
+            assert_eq!(above_airfield.zero(), Some(250.0));
+            // 100 ft above the airfield is 30.48 m above it, so 280.48 m of altitude.
+            let converter = above_airfield.converter_to(&altitude).unwrap();
+            assert_close(converter.apply(100.0), 280.48);
+        }
+
+        #[test]
+        fn adds_each_scale_after_its_reference() {
+            // Alphabetical order is the reverse of the order the scales must be added in.
+            let ureg = load_scales(
+                r#"
+        a_above_tower = { symbol = "atw", unit = "m", reference = "b_above_airfield", zero = 100.0 }
+        b_above_airfield = { symbol = "aal", unit = "ft", reference = "c_altitude", zero = 250.0 }
+        c_altitude = { symbol = "alt", unit = "m" }
+        "#,
+            )
+            .unwrap();
+            let above_tower = ureg.scale("atw").unwrap();
+            let altitude = ureg.scale("alt").unwrap();
+            // 20 m above the tower's zero, which is at 280.48 m of altitude.
+            let converter = above_tower.converter_to(&altitude).unwrap();
+            assert_close(converter.apply(20.0), 300.48);
+        }
+
+        #[test]
+        fn reference_may_be_a_symbol_or_an_alias() {
+            for reference in ["alt", "elevation"] {
+                let ureg = load_scales(&format!(
+            r#"
+            altitude = {{ symbol = "alt", unit = "m", aliases = ["elevation"] }}
+            above_airfield = {{ symbol = "aal", unit = "ft", reference = "{reference}", zero = 250.0 }}
+            "#
+        ))
+        .unwrap();
+                let above_airfield = ureg.scale("above_airfield").unwrap();
+                assert_eq!(
+                    above_airfield.reference(),
+                    ureg.scale("altitude"),
+                    "{reference}"
+                );
+            }
+        }
+
+        #[test]
+        fn rejects_unknown_reference() {
+            // `m` is a unit: a reference names a scale.
+            for reference in ["depth", "m"] {
+                let actual = load_scales_err(&format!(
+                    r#"
+            above_airfield = {{ symbol = "aal", unit = "ft", reference = "{reference}", zero = 250.0 }}
+            "#
+                ));
+                let expected = UnitError::UnknownScale {
+                    name: reference.into(),
+                    registry: "test-ureg".into(),
+                };
+                assert!(errors_match(&actual, &expected), "{actual:?}");
+            }
+        }
+
+        #[test]
+        fn rejects_scale_cycles() {
+            let cases = [
+                (
+                    r#"
+            a = { symbol = "a", unit = "m", reference = "b", zero = 1.0 }
+            b = { symbol = "b", unit = "m", reference = "a", zero = 1.0 }
+            "#,
+                    vec!["a", "b"],
+                ),
+                (
+                    r#"
+            c = { symbol = "c", unit = "m", reference = "c", zero = 1.0 }
+            "#,
+                    vec!["c"],
+                ),
+            ];
+            for (scales, names) in cases {
+                let actual = load_scales_err(scales);
+                let expected = UnitError::CyclicDefinition {
+                    names: names.into_iter().map(String::from).collect(),
+                };
+                assert!(errors_match(&actual, &expected), "{actual:?}");
+            }
+        }
+
+        #[test]
+        fn rejects_reference_and_zero_given_alone() {
+            let cases = [
+                r#"
+        altitude = { symbol = "alt", unit = "m" }
+        above_airfield = { symbol = "aal", unit = "ft", reference = "altitude" }
+        "#,
+                r#"
+        above_airfield = { symbol = "aal", unit = "ft", zero = 250.0 }
+        "#,
+            ];
+            for scales in cases {
+                let UnitError::DefinitionFile(message) = load_scales_err(scales) else {
+                    panic!("not a DefinitionFile error: {scales}")
+                };
+                assert!(message.contains("above_airfield"), "{message}");
+            }
+        }
+
+        #[test]
+        fn reports_unknown_unit_of_a_scale() {
+            let actual = load_scales_err(
+                r#"
+        altitude = { symbol = "alt", unit = "parsec" }
+        "#,
+            );
+            let expected = UnitError::UnknownUnit {
+                name: "parsec".into(),
+                registry: "test-ureg".into(),
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        #[test]
+        fn rejects_non_finite_zero() {
+            let actual = load_scales_err(
+                r#"
+        altitude = { symbol = "alt", unit = "m" }
+        above_airfield = { symbol = "aal", unit = "ft", reference = "altitude", zero = inf }
+        "#,
+            );
+            let expected = UnitError::NonFiniteZero {
+                name: "above_airfield".into(),
+                registry: "test-ureg".into(),
+                zero: f64::INFINITY,
+            };
+            assert!(errors_match(&actual, &expected), "{actual:?}");
+        }
+
+        #[test]
+        fn rejects_unit_incompatible_with_the_reference() {
+            let actual = load_scales_err(
+                r#"
+        altitude = { symbol = "alt", unit = "m" }
+        elapsed = { symbol = "el", unit = "s", reference = "altitude", zero = 0.0 }
+        "#,
+            );
+            assert!(
+                matches!(actual, UnitError::IncompatibleDimensions { .. }),
+                "{actual:?}"
+            );
+        }
+
+        #[test]
+        fn scale_may_share_its_key_and_symbol_with_its_unit() {
+            let ureg = load_scales(
+                r#"
+        foot = { symbol = "ft", unit = "ft" }
+        "#,
+            )
+            .unwrap();
+            let foot = delta_unit(&ureg, "ft").unwrap();
+            assert_eq!(ureg.scale("foot").unwrap().unit(), &foot);
+            assert_eq!(ureg.scale("ft").unwrap().unit(), &foot);
+        }
+
+        #[test]
+        fn rejects_scale_taking_an_identifier_of_another_unit() {
+            let actual = load_scales_err(
+                r#"
+        foot = { symbol = "ft", unit = "m" }
+        "#,
+            );
+            assert!(errors_match(&actual, &duplicate("foot")), "{actual:?}");
+        }
+
+        #[test]
+        fn rejects_identifier_shared_by_two_scales() {
+            let actual = load_scales_err(
+                r#"
+        altitude = { symbol = "alt", unit = "m" }
+        depth = { symbol = "dep", unit = "m", aliases = ["alt"] }
+        "#,
+            );
+            assert!(errors_match(&actual, &duplicate("alt")), "{actual:?}");
         }
     }
 }

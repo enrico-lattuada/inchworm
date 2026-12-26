@@ -104,6 +104,10 @@ pub enum UnitError {
     )]
     UnrelatedScales { left: String, right: String },
 
+    /// `name` isn't a registered scale in `registry`.
+    #[error("unknown scale `{name}` in registry `{registry}`")]
+    UnknownScale { name: String, registry: String },
+
     /// `name` is a point unit (a reading such as `degC`), which cannot be multiplied, divided,
     /// or raised to a power. For a rate such as `degC/min`, use the delta unit: `K/min`.
     #[error("point unit `{name}` cannot be multiplied, divided, or raised to a power")]
