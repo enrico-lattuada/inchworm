@@ -1579,6 +1579,239 @@ mod remove {
         let pound_force = BaseDef::new("pound_force", "lbf", &force);
         assert!(ureg.add_base(pound_force).is_ok());
     }
+
+    #[test]
+    fn scale_measured_in_a_unit_is_a_dependent() {
+        let ureg = scales_registry();
+        assert_eq!(dependents_of(&ureg, "ft"), ["scale above_airfield"]);
+    }
+
+    #[test]
+    fn scale_measured_in_a_unit_that_expands_to_it_is_a_dependent() {
+        let ureg = scales_registry();
+        assert_eq!(
+            dependents_of(&ureg, "m"),
+            [
+                "foot",
+                "joule",
+                "scale above_airfield",
+                "scale altitude",
+                "scale road_position"
+            ]
+        );
+    }
+
+    #[test]
+    fn scale_on_prefixed_unit_depends_on_the_base() {
+        let mut ureg = mks_registry();
+        let km = parse_delta(&ureg, "km");
+        ureg.add_scale(ScaleDef::root("chainage", "ch", &km))
+            .unwrap();
+        assert!(dependents_of(&ureg, "m").contains(&"scale chainage".to_string()));
+    }
+
+    #[test]
+    fn is_blocked_by_a_scale_measured_in_it() {
+        let mut ureg = scales_registry();
+        let result = ureg.remove("ft");
+        let expected = UnitError::RemovalBlocked {
+            name: "foot".into(),
+            dependents: vec!["scale above_airfield".into()],
+        };
+        assert_fails(result, &expected);
+    }
+
+    #[test]
+    fn is_blocked_by_a_scale_sharing_its_identifiers() {
+        let mut ureg = scales_registry();
+        let ft = parse_delta(&ureg, "ft");
+        ureg.add_scale(ScaleDef::root("foot", "ft", &ft)).unwrap();
+        let result = ureg.remove("ft");
+        let expected = UnitError::RemovalBlocked {
+            name: "foot".into(),
+            dependents: vec!["scale above_airfield".into(), "scale foot".into()],
+        };
+        assert_fails(result, &expected);
+    }
+
+    #[test]
+    fn removing_its_scales_first_unblocks() {
+        let mut ureg = scales_registry();
+        ureg.remove_scale("above_airfield").unwrap();
+        assert!(ureg.remove("ft").is_ok_and(|unit| unit.is_some()));
+        assert!(ureg.get("ft").is_none());
+    }
+}
+
+mod remove_scale {
+    use super::*;
+
+    /// [`scales_registry`] with `above_tower` in `m`, its zero at 100 on `above_airfield`.
+    fn tower_registry() -> UnitRegistry {
+        let mut ureg = scales_registry();
+        let m = parse_delta(&ureg, "m");
+        let above_airfield = ureg.scale("above_airfield").unwrap();
+        ureg.add_scale(ScaleDef::new(
+            "above_tower",
+            "atw",
+            &m,
+            &above_airfield,
+            100.0,
+        ))
+        .unwrap();
+        ureg
+    }
+
+    #[test]
+    fn unknown_identifier_is_none() {
+        let mut ureg = scales_registry();
+        assert!(
+            ureg.remove_scale("depth")
+                .is_ok_and(|scale| scale.is_none())
+        );
+    }
+
+    #[test]
+    fn unit_identifier_is_none_and_the_unit_stays() {
+        let mut ureg = scales_registry();
+        assert!(ureg.remove_scale("ft").is_ok_and(|scale| scale.is_none()));
+        assert!(ureg.get("ft").is_some());
+    }
+
+    #[test]
+    fn returns_the_removed_scale() {
+        let mut ureg = scales_registry();
+        let road_position = ureg.scale("road_position").unwrap();
+        let removed = ureg.remove_scale("road_position").unwrap();
+        assert_eq!(removed, Some(road_position));
+    }
+
+    #[test]
+    fn removes_by_name_symbol_or_alias_and_frees_every_identifier() {
+        let identifiers = ["depth", "dep", "below_surface"];
+        for ident in identifiers {
+            let mut ureg = scales_registry();
+            let m = parse_delta(&ureg, "m");
+            ureg.add_scale(ScaleDef::root("depth", "dep", &m).alias("below_surface"))
+                .unwrap();
+            assert!(
+                ureg.remove_scale(ident).is_ok_and(|scale| scale.is_some()),
+                "{ident}"
+            );
+            for freed in identifiers {
+                assert!(ureg.scale(freed).is_none(), "{freed} after {ident}");
+            }
+        }
+    }
+
+    #[test]
+    fn is_blocked_by_every_scale_placed_on_it() {
+        let mut ureg = tower_registry();
+        let result = ureg.remove_scale("alt");
+        let expected = UnitError::RemovalBlocked {
+            name: "altitude".into(),
+            dependents: vec!["scale above_airfield".into(), "scale above_tower".into()],
+        };
+        assert_fails(result, &expected);
+        assert!(ureg.scale("altitude").is_some());
+    }
+
+    #[test]
+    fn is_blocked_only_by_the_scales_placed_on_it() {
+        let mut ureg = tower_registry();
+        let result = ureg.remove_scale("above_airfield");
+        let expected = UnitError::RemovalBlocked {
+            name: "above_airfield".into(),
+            dependents: vec!["scale above_tower".into()],
+        };
+        assert_fails(result, &expected);
+    }
+
+    #[test]
+    fn removing_dependents_first_unblocks() {
+        let mut ureg = tower_registry();
+        for name in ["above_tower", "above_airfield", "altitude"] {
+            assert!(
+                ureg.remove_scale(name).is_ok_and(|scale| scale.is_some()),
+                "{name}"
+            );
+        }
+        assert!(ureg.scale("altitude").is_none());
+        assert!(ureg.scale("road_position").is_some());
+    }
+
+    #[test]
+    fn removed_scale_still_converts() {
+        let mut ureg = scales_registry();
+        let above_airfield = ureg.remove_scale("above_airfield").unwrap().unwrap();
+        let altitude = ureg.scale("altitude").unwrap();
+        let converter = above_airfield.converter_to(&altitude).unwrap();
+        assert_close(converter.apply(100.0), 280.48);
+    }
+
+    #[test]
+    fn leaves_the_unit_sharing_its_identifiers() {
+        let mut ureg = scales_registry();
+        let ft = parse_delta(&ureg, "ft");
+        ureg.add_scale(ScaleDef::root("foot", "ft", &ft)).unwrap();
+        ureg.remove_scale("ft").unwrap();
+        assert!(ureg.scale("ft").is_none());
+        assert_eq!(ureg.get("ft"), Some(Unit::Delta(ft)));
+    }
+
+    #[test]
+    fn unit_can_take_a_freed_identifier() {
+        let mut ureg = scales_registry();
+        let m = parse_delta(&ureg, "m");
+        ureg.remove_scale("road_position").unwrap();
+        let result = ureg.add_derived(DerivedDef::new("road_position", "pos", &m).factor(2.0));
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn freed_identifier_is_an_unknown_unit() {
+        let mut ureg = scales_registry();
+        ureg.remove_scale("road_position").unwrap();
+        let result = ureg.parse("pos");
+        let expected = UnitError::UnknownUnit {
+            name: "pos".into(),
+            registry: "test-ureg".into(),
+        };
+        assert_fails(result, &expected);
+    }
+
+    #[test]
+    fn readded_root_is_unrelated_to_the_old_one() {
+        let mut ureg = scales_registry();
+        let m = parse_delta(&ureg, "m");
+        let old = ureg.remove_scale("road_position").unwrap().unwrap();
+        let new = ureg
+            .add_scale(ScaleDef::root("road_position", "pos", &m))
+            .unwrap();
+        assert_ne!(old, new);
+        assert!(!old.is_related_to(&new));
+    }
+
+    #[test]
+    fn readded_scale_on_the_same_root_converts_from_the_old_one() {
+        let mut ureg = scales_registry();
+        let ft = parse_delta(&ureg, "ft");
+        let altitude = ureg.scale("altitude").unwrap();
+        let old = ureg.remove_scale("above_airfield").unwrap().unwrap();
+        let new = ureg
+            .add_scale(ScaleDef::new(
+                "above_airfield",
+                "aal",
+                &ft,
+                &altitude,
+                300.0,
+            ))
+            .unwrap();
+        assert_ne!(old, new);
+        // The old zero is at 250 m of altitude, 50 m below the new one.
+        let converter = old.converter_to(&new).unwrap();
+        assert_close(converter.apply(0.0), -50.0 / 0.3048);
+    }
 }
 
 #[cfg(feature = "toml")]

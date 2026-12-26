@@ -61,6 +61,17 @@ impl ScaleData {
             origin,
         })
     }
+
+    /// Returns whether this scale's zero is placed on `other`, directly or through other scales.
+    ///
+    /// One-directional, and false for the scale itself: height above an airfield is placed on
+    /// altitude, and altitude is placed on neither.
+    pub(crate) fn is_placed_on(&self, other: &ScaleData) -> bool {
+        std::iter::successors(self.anchor.as_ref(), |anchor| {
+            anchor.reference.anchor.as_ref()
+        })
+        .any(|anchor| anchor.reference.as_ref() == other)
+    }
 }
 
 #[derive(Debug)]
@@ -454,6 +465,78 @@ mod tests {
                 to: "mm".into(),
             };
             assert!(matches!(result, Err(actual) if errors_match(&actual, &expected)));
+        }
+    }
+
+    mod is_placed_on {
+        use super::*;
+
+        #[test]
+        fn scale_is_not_placed_on_itself() {
+            let Heights {
+                altitude,
+                above_airfield,
+                ..
+            } = heights();
+            assert!(!altitude.is_placed_on(&altitude));
+            assert!(!above_airfield.is_placed_on(&above_airfield));
+        }
+
+        #[test]
+        fn scale_is_placed_on_its_reference() {
+            let Heights {
+                altitude,
+                above_airfield,
+                ..
+            } = heights();
+            assert!(above_airfield.is_placed_on(&altitude));
+        }
+
+        #[test]
+        fn scale_is_placed_on_its_root_through_a_chain() {
+            let Heights {
+                altitude,
+                above_tower,
+                ..
+            } = heights();
+            assert!(above_tower.is_placed_on(&altitude));
+        }
+
+        #[test]
+        fn reference_is_not_placed_on_the_scale() {
+            let Heights {
+                altitude,
+                above_airfield,
+                above_tower,
+                ..
+            } = heights();
+            assert!(!altitude.is_placed_on(&above_airfield));
+            assert!(!above_airfield.is_placed_on(&above_tower));
+        }
+
+        #[test]
+        fn scale_is_not_placed_on_an_unrelated_root() {
+            let Heights {
+                above_tower,
+                road_position,
+                ..
+            } = heights();
+            assert!(!above_tower.is_placed_on(&road_position));
+        }
+
+        #[test]
+        fn scales_with_the_same_reference_are_not_placed_on_each_other() {
+            let Heights {
+                registry_id,
+                meter,
+                altitude,
+                above_airfield,
+                ..
+            } = heights();
+            let above_hill =
+                make_scale_atom(registry_id, "above_hill", &meter, Some((&altitude, 400.0)));
+            assert!(!above_hill.is_placed_on(&above_airfield));
+            assert!(!above_airfield.is_placed_on(&above_hill));
         }
     }
 

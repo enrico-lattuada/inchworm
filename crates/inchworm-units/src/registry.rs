@@ -861,9 +861,10 @@ impl UnitRegistry {
         Ok(())
     }
 
-    /// The names of the registered units that depend on `atom`, sorted: units that expand to
-    /// it, point units measured on it, and base units of compound dimensions whose other
-    /// factors include the axis `atom` is the base unit of.
+    /// The names of what is registered and depends on `atom`, sorted: units that expand to it,
+    /// point units measured on it, base units of compound dimensions whose other factors
+    /// include the axis `atom` is the base unit of, scales measured in it, and systems that use
+    /// it. A scale is listed as `scale <name>` and a system as `system <name>`.
     fn dependents(&self, atom: &UnitAtom) -> Vec<String> {
         let axis = self.bases.axis_of(atom);
         let mut names: Vec<String> = self
@@ -887,6 +888,12 @@ impl UnitRegistry {
                 })
                 .map(|system| format!("system {}", system.name())),
         );
+        names.extend(
+            self.scales
+                .entries()
+                .filter(|scale| refers_to(&scale.unit, atom))
+                .map(scale_label),
+        );
         names.sort_unstable();
         names
     }
@@ -903,9 +910,10 @@ impl UnitRegistry {
     ///
     /// # Errors
     ///
-    /// Returns [`UnitError::RemovalBlocked`] if registered units or systems depend on it:
-    /// derived units that expand to it, point units measured on it, base units of compound
-    /// dimensions that rely on it, or systems that use it. `dependents` lists their names, sorted.
+    /// Returns [`UnitError::RemovalBlocked`] if registered units, scales, or systems depend on
+    /// it: derived units that expand to it, point units measured on it, base units of compound
+    /// dimensions that rely on it, scales measured in it, or systems that use it. `dependents`
+    /// lists their names, sorted, a scale as `scale <name>` and a system as `system <name>`.
     pub fn remove(&mut self, ident: &str) -> Result<Option<Unit>, UnitError> {
         let Some(entry) = self.units.find(ident) else {
             return Ok(None);
@@ -927,6 +935,47 @@ impl UnitRegistry {
             self.prefixed.remove_stem(atom.id);
         }
         Ok(Some(entry.to_unit()))
+    }
+
+    /// The scales placed on `scale`, directly or through other scales, each as `scale <name>`,
+    /// sorted.
+    fn scale_dependents(&self, scale: &ScaleAtom) -> Vec<String> {
+        let mut labels: Vec<String> = self
+            .scales
+            .entries()
+            .filter(|other| other.is_placed_on(scale))
+            .map(scale_label)
+            .collect();
+        labels.sort_unstable();
+        labels
+    }
+
+    /// Removes the scale registered as `ident` (its name, symbol, or an alias), together with
+    /// its symbol and aliases, and returns it. Returns `Ok(None)` if no scale is registered as
+    /// `ident`; a unit registered as `ident` stays.
+    ///
+    /// Scale values obtained earlier keep working, and still convert to the scales they are
+    /// related to. A scale added later under the same name is a different scale: it compares
+    /// unequal to the old one, and it is related to the old one only if it is placed on the
+    /// same root.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnitError::RemovalBlocked`] if registered scales are placed on it, directly or
+    /// through other scales. `dependents` lists them as `scale <name>`, sorted.
+    pub fn remove_scale(&mut self, ident: &str) -> Result<Option<Scale>, UnitError> {
+        let Some(atom) = self.scales.find(ident) else {
+            return Ok(None);
+        };
+        let dependents = self.scale_dependents(atom);
+        if !dependents.is_empty() {
+            return Err(UnitError::RemovalBlocked {
+                name: atom.name().to_string(),
+                dependents,
+            });
+        }
+        let atom = self.scales.remove(ident).expect("found above");
+        Ok(Some(Scale::from_atom(&atom)))
     }
 }
 
@@ -1123,6 +1172,12 @@ impl Entry {
             Self::Point(_) => false,
         }
     }
+}
+
+/// How a scale is listed among dependents: `scale <name>`. Labelled because a scale may share
+/// its name with its unit.
+fn scale_label(scale: &ScaleAtom) -> String {
+    format!("scale {}", scale.name)
 }
 
 /// Whether `unit` has `atom` as a factor.

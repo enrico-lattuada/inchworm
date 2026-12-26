@@ -189,8 +189,10 @@ pub enum UnitError {
     #[error("conversion from `{from}` to `{to}` overflows or underflows")]
     ConversionOutOfRange { from: String, to: String },
 
-    /// `name` can't be removed because the registered units in `dependents` (sorted) still
-    /// expand to it or are measured on it.
+    /// `name` can't be removed because what is listed in `dependents` (sorted) still relies on
+    /// it. For a unit: units that expand to it or are measured on it, scales measured in it
+    /// (`scale <name>`), and systems that use it (`system <name>`). For a scale: the scales
+    /// placed on it (`scale <name>`).
     #[error("cannot remove `{name}`: referenced by {dependents:?}")]
     RemovalBlocked {
         name: String,
