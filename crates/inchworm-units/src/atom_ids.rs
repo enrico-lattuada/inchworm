@@ -9,11 +9,16 @@ use crate::UnitError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct UnitId(u64);
 
+/// Process-unique identity of a scale, assigned at registration. Never reused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ScaleId(u64);
+
 /// Process-unique registry identity, used to detect cross-registry mixing.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct UnitRegistryId(u64);
 
 static NEXT_ATOM_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_SCALE_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_REGISTRY_ID: AtomicU64 = AtomicU64::new(1);
 
 impl UnitId {
@@ -22,6 +27,17 @@ impl UnitId {
         assert_ne!(
             id, 0,
             "AtomId space exhausted: counter wrapped past u64::MAX"
+        );
+        Self(id)
+    }
+}
+
+impl ScaleId {
+    pub(crate) fn next() -> Self {
+        let id = NEXT_SCALE_ID.fetch_add(1, Ordering::Relaxed);
+        assert_ne!(
+            id, 0,
+            "ScaleId space exhausted: counter wrapped past u64::MAX"
         );
         Self(id)
     }
@@ -70,6 +86,15 @@ mod tests {
         #[test]
         fn next() {
             assert_ne!(UnitId::next(), UnitId::next());
+        }
+    }
+
+    mod scale_id {
+        use super::*;
+
+        #[test]
+        fn next() {
+            assert_ne!(ScaleId::next(), ScaleId::next());
         }
     }
 

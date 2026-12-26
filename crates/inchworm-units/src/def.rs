@@ -2,7 +2,7 @@
 
 use inchworm_dimensions::Dimension;
 
-use crate::DeltaUnit;
+use crate::{DeltaUnit, Scale};
 
 /// The definition of a base unit, for [`UnitRegistry::add_base`](crate::UnitRegistry::add_base).
 #[derive(Debug, Clone)]
@@ -246,9 +246,79 @@ impl PointDef {
     }
 }
 
+/// The definition of a scale, for [`UnitRegistry::add_scale`](crate::UnitRegistry::add_scale):
+/// a unit and the position of its zero.
+#[derive(Debug, Clone)]
+pub struct ScaleDef {
+    name: Box<str>,
+    symbol: Box<str>,
+    unit: DeltaUnit,
+    anchor: Option<(Scale, f64)>,
+    aliases: Vec<Box<str>>,
+}
+
+impl ScaleDef {
+    /// A root scale named `name`/`symbol`, measured in `unit`, with a zero of its own
+    /// (altitude above sea level, in `m`).
+    #[must_use]
+    pub fn root(name: &str, symbol: &str, unit: &DeltaUnit) -> Self {
+        Self {
+            name: name.into(),
+            symbol: symbol.into(),
+            unit: unit.clone(),
+            anchor: None,
+            aliases: Vec::new(),
+        }
+    }
+
+    /// A scale named `name`/`symbol`, measured in `unit`, with its zero at the value `zero` on
+    /// `reference`, in the reference's unit (height above an airfield in `ft`: the altitude
+    /// scale in `m`, and the airfield's altitude, `250`).
+    #[must_use]
+    pub fn new(name: &str, symbol: &str, unit: &DeltaUnit, reference: &Scale, zero: f64) -> Self {
+        Self {
+            name: name.into(),
+            symbol: symbol.into(),
+            unit: unit.clone(),
+            anchor: Some((reference.clone(), zero)),
+            aliases: Vec::new(),
+        }
+    }
+
+    /// Adds `alias`: another identifier for this scale (`elevation` for `altitude`). It
+    /// resolves like the name and is never displayed. Repeatable.
+    #[must_use]
+    pub fn alias(mut self, alias: &str) -> Self {
+        self.aliases.push(alias.into());
+        self
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn symbol(&self) -> &str {
+        &self.symbol
+    }
+
+    pub(crate) fn unit(&self) -> &DeltaUnit {
+        &self.unit
+    }
+
+    /// The reference scale and the zero on it; `None` for a root.
+    pub(crate) fn anchor(&self) -> Option<(&Scale, f64)> {
+        self.anchor.as_ref().map(|anchor| (&anchor.0, anchor.1))
+    }
+
+    pub(crate) fn aliases(&self) -> &[Box<str>] {
+        &self.aliases
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{UnitRegistryId, test_utils::make_scale_atom};
 
     #[test]
     fn base_defaults() {
@@ -304,5 +374,38 @@ mod tests {
         assert_eq!(def.delta(), &delta);
         assert_eq!(def.offset(), 1.5);
         assert!(def.aliases().is_empty());
+    }
+
+    #[test]
+    fn scale_root_defaults() {
+        let unit = DeltaUnit::dimensionless();
+        let def = ScaleDef::root("name", "sym", &unit);
+        assert_eq!(def.name(), "name");
+        assert_eq!(def.symbol(), "sym");
+        assert_eq!(def.unit(), &unit);
+        assert!(def.anchor().is_none());
+        assert!(def.aliases().is_empty());
+    }
+
+    #[test]
+    fn scale_defaults() {
+        let unit = DeltaUnit::dimensionless();
+        let reference_atom = make_scale_atom(UnitRegistryId::next(), "ref", &unit, None);
+        let reference = Scale::from_atom(&reference_atom);
+        let def = ScaleDef::new("name", "sym", &unit, &reference, 1.5);
+        assert_eq!(def.name(), "name");
+        assert_eq!(def.symbol(), "sym");
+        assert_eq!(def.unit(), &unit);
+        assert_eq!(def.anchor(), Some((&reference, 1.5)));
+        assert!(def.aliases().is_empty());
+    }
+
+    #[test]
+    fn scale_aliases_accumulate() {
+        let def = ScaleDef::root("name", "sym", &DeltaUnit::dimensionless())
+            .alias("a")
+            .alias("b");
+        let expected: [Box<str>; 2] = ["a".into(), "b".into()];
+        assert_eq!(def.aliases(), expected);
     }
 }

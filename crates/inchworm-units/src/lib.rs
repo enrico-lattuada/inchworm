@@ -10,6 +10,9 @@
 //! A [`Converter`] turns readings in one unit into readings in another.
 //! Values never need their registry after creation: [`DeltaUnit::to_base`]
 //! expands any unit to base units on its own.
+//!
+//! A registry also holds [`Scale`]s: a unit together with the position of its zero, such as
+//! altitude above sea level in metres.
 #![forbid(unsafe_code)]
 
 mod atom;
@@ -26,6 +29,7 @@ mod loader;
 mod parse;
 mod point;
 mod registry;
+mod scale;
 #[cfg(feature = "toml")]
 mod standard;
 mod system;
@@ -35,11 +39,12 @@ mod unit;
 
 pub use atom_ids::{UnitId, UnitRegistryId};
 pub use converter::Converter;
-pub use def::{BaseDef, DerivedDef, PointDef};
+pub use def::{BaseDef, DerivedDef, PointDef, ScaleDef};
 pub use delta::DeltaUnit;
 pub use error::UnitError;
 pub use form::UnitForm;
 pub use point::PointUnit;
 pub use registry::UnitRegistry;
+pub use scale::Scale;
 pub use system::System;
 pub use unit::Unit;

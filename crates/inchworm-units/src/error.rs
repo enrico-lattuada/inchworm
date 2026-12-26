@@ -80,6 +80,22 @@ pub enum UnitError {
     #[error("numerical factor of unit `{unit}` relative to the base units overflows or underflows")]
     NumericalFactorOutOfRange { unit: String },
 
+    /// `name`'s zero is NaN or infinite. A scale's zero is a position on its reference scale,
+    /// so it must be a finite number.
+    #[error("scale `{name}`'s zero (`{zero}`) in registry `{registry}` must be finite")]
+    NonFiniteZero {
+        name: String,
+        registry: String,
+        zero: f64,
+    },
+
+    /// `name` is a scale, and a unit expression takes units only.
+    /// [`UnitRegistry::scale`](crate::UnitRegistry::scale) finds scales.
+    #[error(
+        "`{name}` is a scale in registry `{registry}`, not a unit, and cannot appear in a unit expression"
+    )]
+    ScaleInUnitExpression { name: String, registry: String },
+
     /// `name` is a point unit (a reading such as `degC`), which cannot be multiplied, divided,
     /// or raised to a power. For a rate such as `degC/min`, use the delta unit: `K/min`.
     #[error("point unit `{name}` cannot be multiplied, divided, or raised to a power")]

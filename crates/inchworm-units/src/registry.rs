@@ -5,27 +5,30 @@ mod bases;
 mod name_table;
 mod prefix_table;
 mod prefixed_cache;
+mod scale_table;
 mod systems;
 mod unit_table;
 
 use std::{collections::HashSet, sync::Arc};
 
-use inchworm_dimensions::{DimRegistry, Dimension, DimensionError, Exp};
+use inchworm_dimensions::{Compatibility, DimRegistry, Dimension, DimensionError, Exp};
 
 use crate::{
-    BaseDef, DeltaUnit, DerivedDef, PointDef, PointUnit, System, Unit, UnitError, UnitId,
-    UnitRegistryId,
+    BaseDef, DeltaUnit, DerivedDef, PointDef, PointUnit, Scale, ScaleDef, System, Unit, UnitError,
+    UnitId, UnitRegistryId,
     atom::{AtomData, AtomKind, Expansion, PointAtom, PointData, UnitAtom},
     def::Definition,
     factor::Factor,
     fold::lookup_key,
     parse::{UnitExpression, parse_definition, parse_unit_expr, validate_ident},
+    scale::{ScaleAtom, ScaleData},
 };
 
 use bases::{AxisError, Bases};
 use name_table::Named;
 use prefix_table::{Prefix, PrefixTable};
 use prefixed_cache::PrefixedCache;
+use scale_table::ScaleTable;
 use systems::{Systems, check_units};
 use unit_table::{Entry, UnitTable};
 
@@ -42,7 +45,7 @@ pub(crate) const DEFAULT_REGISTRY_VERSION: &str = "0";
 ///
 /// # Identifiers
 ///
-/// Unit and prefix names, symbols, and aliases are identifiers: any run of characters
+/// Unit, prefix, and scale names, symbols, and aliases are identifiers: any run of characters
 /// other than whitespace, control characters, the operators `* · × / ^ - ( )`,
 /// superscript digits and signs, and the reserved characters `. , + = [ ] { } ; :`,
 /// not starting with an ASCII digit. So `µm`, `Ω`, `°C`, and `fl_oz` are all identifiers.
@@ -62,6 +65,10 @@ pub(crate) const DEFAULT_REGISTRY_VERSION: &str = "0";
 /// Either spelling finds the same unit, and two identifiers that differ only by these
 /// code points cannot both be registered: the second is a [`UnitError::DuplicateName`].
 /// The spelling given at registration is the one [`Display`](std::fmt::Display) prints.
+///
+/// Units and scales are looked up separately: [`get`](Self::get) and [`parse`](Self::parse)
+/// find units, [`scale`](Self::scale) finds scales. An identifier names at most one unit and
+/// at most one scale, and it names both only when the scale is measured in that unit.
 ///
 /// ```
 /// use inchworm_dimensions::DimRegistry;
@@ -107,6 +114,7 @@ pub struct UnitRegistry {
     bases: Bases,
     prefixes: PrefixTable,
     prefixed: PrefixedCache,
+    scales: ScaleTable,
     systems: Systems,
 }
 
@@ -131,6 +139,7 @@ impl UnitRegistry {
             bases: Bases::default(),
             prefixes: PrefixTable::default(),
             prefixed: PrefixedCache::default(),
+            scales: ScaleTable::default(),
             systems: Systems::default(),
         }
     }
@@ -217,6 +226,13 @@ impl UnitRegistry {
     /// (see [`Identifiers`](Self#identifiers)), so `µm` and `μm` find the same unit.
     pub fn get(&self, name_or_symbol: &str) -> Option<Unit> {
         self.resolve_ident(name_or_symbol).ok()
+    }
+
+    /// Returns the scale named `name_or_symbol` (its name, symbol, or an alias), or `None`.
+    /// Looks among scales only: a unit is never returned, and look-alike code points are
+    /// folded as in [`get`](Self::get).
+    pub fn scale(&self, name_or_symbol: &str) -> Option<Scale> {
+        self.scales.find(name_or_symbol).map(Scale::from_atom)
     }
 
     /// Returns this registry's base units, one per axis: per irreducible dimension that has a unit.
@@ -344,6 +360,15 @@ impl UnitRegistry {
         self.units.insert(Entry::Point(atom));
         unit
     }
+
+    /// Unchecked: stores the scale. Callers must validate its definition first (see the
+    /// `validate_*` helpers).
+    fn insert_scale(&mut self, data: ScaleData) -> Scale {
+        let atom = ScaleAtom::new(data);
+        let scale = Scale::from_atom(&atom);
+        self.scales.insert(atom);
+        scale
+    }
 }
 
 // ---- validation ----
@@ -360,27 +385,121 @@ impl UnitRegistry {
             validate_ident(alias)?;
         }
 
-        let duplicate = |taken: &str| UnitError::DuplicateName {
-            name: taken.into(),
-            registry: self.name().into(),
-        };
-
-        if self.units.is_taken(name) || self.prefixes.is_name(name) {
-            return Err(duplicate(name));
+        if self.units.is_taken(name) || self.prefixes.is_name(name) || self.scales.is_taken(name) {
+            return Err(self.duplicate(name));
         }
-        if self.units.is_taken(symbol) {
-            return Err(duplicate(symbol));
+        if self.units.is_taken(symbol) || self.scales.is_taken(symbol) {
+            return Err(self.duplicate(symbol));
         }
         for alias in aliases {
-            if self.units.is_taken(alias) || self.prefixes.is_name(alias) {
-                return Err(duplicate(alias));
+            if self.units.is_taken(alias)
+                || self.prefixes.is_name(alias)
+                || self.scales.is_taken(alias)
+            {
+                return Err(self.duplicate(alias));
             }
         }
 
+        self.validate_distinct_identifiers(name, symbol, aliases)
+    }
+
+    /// Checks the identifiers of a new scale measured in `unit`: valid, free among scales,
+    /// distinct, and naming no unit other than `unit`.
+    fn validate_scale(
+        &self,
+        name: &str,
+        symbol: &str,
+        aliases: &[Box<str>],
+        unit: &DeltaUnit,
+    ) -> Result<(), UnitError> {
+        validate_ident(name)?;
+        validate_ident(symbol)?;
+        for alias in aliases {
+            validate_ident(alias)?;
+        }
+
+        if self.scales.is_taken(name) {
+            return Err(self.duplicate(name));
+        }
+        if self.scales.is_taken(symbol) {
+            return Err(self.duplicate(symbol));
+        }
+        for alias in aliases {
+            if self.scales.is_taken(alias) {
+                return Err(self.duplicate(alias));
+            }
+        }
+
+        self.validate_distinct_identifiers(name, symbol, aliases)?;
+
+        let idents = [name, symbol]
+            .into_iter()
+            .chain(aliases.iter().map(AsRef::as_ref));
+        for ident in idents {
+            let names_another_unit = self
+                .get(ident)
+                .is_some_and(|found| !matches!(&found, Unit::Delta(delta) if delta == unit));
+            if names_another_unit {
+                return Err(self.duplicate(ident));
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks that `reference` belongs to this registry and that `unit` measures the same kind
+    /// of quantity as the reference's unit.
+    fn validate_reference(&self, unit: &DeltaUnit, reference: &Scale) -> Result<(), UnitError> {
+        if reference.registry_id() != self.id() {
+            return Err(UnitError::CrossRegistry {
+                left: self.id(),
+                right: reference.registry_id(),
+            });
+        }
+        let (left, right) = (unit.dimension(), reference.dimension());
+        match left.compatibility(right) {
+            Compatibility::Full => Ok(()),
+            Compatibility::Partial => Err(UnitError::PartiallyCompatibleDimensions {
+                left: left.clone(),
+                right: right.clone(),
+            }),
+            Compatibility::Incompatible => Err(UnitError::IncompatibleDimensions {
+                left: left.clone(),
+                right: right.clone(),
+            }),
+        }
+    }
+
+    /// Checks that the zero of the scale `name` is finite.
+    fn validate_zero(&self, name: &str, zero: f64) -> Result<(), UnitError> {
+        if !zero.is_finite() {
+            return Err(UnitError::NonFiniteZero {
+                name: name.into(),
+                registry: self.name().into(),
+                zero,
+            });
+        }
+        Ok(())
+    }
+
+    /// The [`UnitError::DuplicateName`] for `taken` in this registry.
+    fn duplicate(&self, taken: &str) -> UnitError {
+        UnitError::DuplicateName {
+            name: taken.into(),
+            registry: self.name().into(),
+        }
+    }
+
+    /// Checks that no alias repeats the name, the symbol, or another alias, look-alikes folded.
+    fn validate_distinct_identifiers(
+        &self,
+        name: &str,
+        symbol: &str,
+        aliases: &[Box<str>],
+    ) -> Result<(), UnitError> {
         let mut seen = HashSet::from([lookup_key(name), lookup_key(symbol)]);
         for alias in aliases {
             if !seen.insert(lookup_key(alias)) {
-                return Err(duplicate(alias));
+                return Err(self.duplicate(alias));
             }
         }
         Ok(())
@@ -501,8 +620,8 @@ impl UnitRegistry {
     /// Returns [`UnitError::InvalidName`] if the name, symbol, or an alias, or for a prefixed
     /// base their prefixed name or symbol, is not an identifier.
     /// Returns [`UnitError::DuplicateName`] if the name, symbol, an alias, or the prefixed name
-    /// or symbol is already a unit name, symbol, or alias; if the name or an alias is a prefix
-    /// name; if an alias repeats the name, symbol, or another alias; or if an alias of a
+    /// or symbol is already a unit or scale name, symbol, or alias; if the name or an alias is a
+    /// prefix name; if an alias repeats the name, symbol, or another alias; or if an alias of a
     /// prefixed base's stem is the base's name or symbol.
     /// Returns [`UnitError::UnknownPrefix`] if a prefixed base's prefix is not in the registry.
     /// Returns [`UnitError::UnknownPrefixFamily`] if a family in [`BaseDef::prefixes`] has no
@@ -604,8 +723,8 @@ impl UnitRegistry {
     ///
     /// Returns [`UnitError::InvalidName`] if the name, symbol, or an alias is not an identifier.
     /// Returns [`UnitError::DuplicateName`] if the name, symbol, or an alias is already a unit
-    /// name, symbol, or alias; if the name or an alias is a prefix name; or if an alias repeats
-    /// the name, symbol, or another alias.
+    /// or scale name, symbol, or alias; if the name or an alias is a prefix name; or if an alias
+    /// repeats the name, symbol, or another alias.
     /// Returns [`UnitError::Parse`] if the definition's expression cannot be parsed.
     /// Returns [`UnitError::UnknownUnit`] if the expression names a unit unknown to the registry.
     /// Returns [`UnitError::NotPrefixable`] if the expression puts a prefix on a unit that takes
@@ -658,8 +777,8 @@ impl UnitRegistry {
     ///
     /// Returns [`UnitError::InvalidName`] if the name, symbol, or an alias is not an identifier.
     /// Returns [`UnitError::DuplicateName`] if the name, symbol, or an alias is already a unit
-    /// name, symbol, or alias; if the name or an alias is a prefix name; or if an alias repeats
-    /// the name, symbol, or another alias.
+    /// or scale name, symbol, or alias; if the name or an alias is a prefix name; or if an alias
+    /// repeats the name, symbol, or another alias.
     /// Returns [`UnitError::CrossRegistry`] if the delta unit comes from another unit registry.
     /// Returns [`UnitError::NonFiniteOffset`] if the offset is not finite.
     pub fn add_point(&mut self, def: PointDef) -> Result<PointUnit, UnitError> {
@@ -674,6 +793,43 @@ impl UnitRegistry {
             def.aliases(),
         );
         Ok(point)
+    }
+
+    /// Adds a scale: a unit and the position of its zero. A root scale ([`ScaleDef::root`]) has
+    /// a zero of its own; any other ([`ScaleDef::new`]) places its zero on a reference scale.
+    ///
+    /// The scale's name, symbol, and aliases may be those of the unit it is measured in, and of
+    /// no other unit. This is checked when the scale is added: a unit or prefix added later can
+    /// still make one of them read as a prefixed unit (a scale `kft`, then a prefix `k` on
+    /// `ft`). [`get`](Self::get) then finds that unit, and [`scale`](Self::scale) still finds
+    /// the scale.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnitError::InvalidName`] if the name, symbol, or an alias is not an identifier.
+    /// Returns [`UnitError::DuplicateName`] if the name, symbol, or an alias is already a scale
+    /// name, symbol, or alias, or names a unit other than the scale's own; or if an alias
+    /// repeats the name, symbol, or another alias.
+    /// Returns [`UnitError::CrossRegistry`] if the unit or the reference comes from another unit
+    /// registry.
+    /// Returns [`UnitError::IncompatibleDimensions`] if the unit and the reference's unit have
+    /// different base signatures (`s` on a scale of `m`).
+    /// Returns [`UnitError::PartiallyCompatibleDimensions`] if they share a base signature but
+    /// are different kinds.
+    /// Returns [`UnitError::NonFiniteZero`] if the zero is not finite.
+    /// Returns [`UnitError::NumericalFactorOutOfRange`] if the numerical factor of the unit or of
+    /// the reference's unit, relative to the base units, overflows or underflows.
+    /// Returns [`UnitError::ConversionOutOfRange`] if the zero, expressed in the scale's unit,
+    /// is not representable.
+    pub fn add_scale(&mut self, def: ScaleDef) -> Result<Scale, UnitError> {
+        self.validate_scale(def.name(), def.symbol(), def.aliases(), def.unit())?;
+        self.validate_registry(def.unit())?;
+        if let Some((reference, zero)) = def.anchor() {
+            self.validate_reference(def.unit(), reference)?;
+            self.validate_zero(def.name(), zero)?;
+        }
+        let data = ScaleData::new(self.id, &def)?;
+        Ok(self.insert_scale(data))
     }
 
     /// Adds a prefix such as `kilo`/`k` with factor `1e3`.
@@ -877,6 +1033,7 @@ impl UnitRegistry {
     /// does not take its family (`mB` when bytes take no submultiples).
     /// Returns [`UnitError::NumericalFactorOutOfRange`] if `expr`'s numerical factor overflows or
     /// underflows.
+    /// Returns [`UnitError::ScaleInUnitExpression`] if `expr` contains the name of a scale.
     pub fn parse(&self, expr: &str) -> Result<Unit, UnitError> {
         parse_unit_expr(expr, &|name| self.resolve_ident(name))
     }
@@ -886,8 +1043,10 @@ impl UnitRegistry {
         parse_definition(expr, &|name| self.resolve_ident(name))
     }
 
-    /// Resolves one identifier: an exact name or symbol first, then a prefix
+    /// Resolves one identifier as a unit: an exact name or symbol first, then a prefix
     /// followed by a stem that takes the prefix's family (`km` = `k` + `m`), longest prefix first.
+    /// An identifier that is no unit but names a scale is a
+    /// [`UnitError::ScaleInUnitExpression`].
     fn resolve_ident(&self, ident: &str) -> Result<Unit, UnitError> {
         if let Some(entry) = self.units.find(ident) {
             return Ok(entry.to_unit());
@@ -919,6 +1078,15 @@ impl UnitRegistry {
                 }
                 None => {}
             }
+        }
+        // Checked after the prefix loop, so that a prefixed unit is found before a scale of the
+        // same name, and before the refusal, because an exact scale name says more than a prefix
+        // split that failed.
+        if self.scales.is_taken(ident) {
+            return Err(UnitError::ScaleInUnitExpression {
+                name: ident.into(),
+                registry: self.name().into(),
+            });
         }
         Err(refusal.unwrap_or_else(|| UnitError::UnknownUnit {
             name: ident.into(),

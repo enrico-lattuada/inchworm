@@ -1,10 +1,11 @@
 use inchworm_dimensions::{DimRegistry, Dimension, DimensionError, Exp};
 
 use crate::{
-    BaseDef, DeltaUnit, DerivedDef, PointDef, Unit, UnitError, UnitId, UnitRegistry,
-    UnitRegistryId,
+    BaseDef, DeltaUnit, DerivedDef, PointDef, Scale, ScaleDef, Unit, UnitError, UnitId,
+    UnitRegistry, UnitRegistryId,
     atom::{AtomData, AtomKind, Expansion, PointAtom, PointData, UnitAtom},
     factor::Factor,
+    scale::{ScaleAtom, ScaleData},
 };
 
 use proptest::prelude::*;
@@ -67,6 +68,23 @@ pub(crate) fn make_point_atom(
         aliases: Box::default(),
     };
     PointAtom::new(data)
+}
+
+/// Build a `ScaleAtom` with `name = symbol`: a root, or with its zero at the given value on
+/// the given reference.
+pub(crate) fn make_scale_atom(
+    registry_id: UnitRegistryId,
+    symbol: &str,
+    unit: &DeltaUnit,
+    anchor: Option<(&ScaleAtom, f64)>,
+) -> ScaleAtom {
+    let def = match anchor {
+        None => ScaleDef::root(symbol, symbol, unit),
+        Some((reference, zero)) => {
+            ScaleDef::new(symbol, symbol, unit, &Scale::from_atom(reference), zero)
+        }
+    };
+    ScaleAtom::new(ScaleData::new(registry_id, &def).unwrap())
 }
 
 /// A [`UnitError::Parse`] at `offset`, to compare against with [`errors_match`]
@@ -298,6 +316,29 @@ pub(crate) fn errors_match(actual: &UnitError, expected: &UnitError) -> bool {
                     unit: expected_unit,
                 },
             ) => unit == expected_unit,
+            (
+                UnitError::NonFiniteZero {
+                    name,
+                    registry,
+                    zero,
+                },
+                UnitError::NonFiniteZero {
+                    name: expected_name,
+                    registry: expected_registry,
+                    zero: expected_zero,
+                },
+            ) => {
+                name == expected_name
+                    && registry == expected_registry
+                    && is_close(*zero, *expected_zero, 0.0)
+            }
+            (
+                UnitError::ScaleInUnitExpression { name, registry },
+                UnitError::ScaleInUnitExpression {
+                    name: expected_name,
+                    registry: expected_registry,
+                },
+            ) => name == expected_name && registry == expected_registry,
             (
                 UnitError::NotComposable { name },
                 UnitError::NotComposable {

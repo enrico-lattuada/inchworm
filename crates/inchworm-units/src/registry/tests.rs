@@ -1,8 +1,8 @@
 use super::*;
 use crate::test_utils::{
-    assert_close, assert_expands_to, assert_factor_close, errors_match, mks_registry,
+    assert_close, assert_expands_to, assert_factor_close, errors_match, mks_registry, parse_delta,
 };
-use crate::{BaseDef, DerivedDef, PointDef};
+use crate::{BaseDef, DerivedDef, PointDef, ScaleDef};
 
 /// An empty registry `test-ureg`, on dimensions `test-reg` with the base dimension `length`.
 fn length_registry() -> (UnitRegistry, Dimension) {
@@ -30,6 +30,31 @@ fn assert_fails<T>(result: Result<T, UnitError>, expected: &UnitError) {
             "got err: {actual:?}\nexpected: {expected:?}"
         ),
     }
+}
+
+/// [`mks_registry`] plus `foot`/`ft` and three scales: the root `altitude`/`alt` in `m`,
+/// `above_airfield`/`aal` in `ft` with its zero at 250 on `altitude`, and the unrelated root
+/// `road_position`/`pos` in `m`.
+fn scales_registry() -> UnitRegistry {
+    let mut ureg = mks_registry();
+    let m = parse_delta(&ureg, "m");
+    let ft = ureg
+        .add_derived(DerivedDef::new("foot", "ft", &m).factor(0.3048))
+        .unwrap();
+    let altitude = ureg
+        .add_scale(ScaleDef::root("altitude", "alt", &m))
+        .unwrap();
+    ureg.add_scale(ScaleDef::new(
+        "above_airfield",
+        "aal",
+        &ft,
+        &altitude,
+        250.0,
+    ))
+    .unwrap();
+    ureg.add_scale(ScaleDef::root("road_position", "pos", &m))
+        .unwrap();
+    ureg
 }
 
 #[test]
@@ -526,6 +551,328 @@ mod add_point {
             right: other.id(),
         };
         assert_fails(result, &expected);
+    }
+}
+
+mod add_scale {
+    use super::*;
+
+    #[test]
+    fn returns_root_scale() {
+        let mut ureg = mks_registry();
+        let m = parse_delta(&ureg, "m");
+        let altitude = ureg
+            .add_scale(ScaleDef::root("altitude", "alt", &m))
+            .unwrap();
+        assert_eq!(altitude.name(), "altitude");
+        assert_eq!(altitude.symbol(), "alt");
+        assert_eq!(altitude.unit(), &m);
+        assert_eq!(altitude.dimension(), m.dimension());
+        assert_eq!(altitude.registry_id(), ureg.id());
+        assert!(altitude.is_root());
+        assert_eq!(altitude.reference(), None);
+        assert_eq!(altitude.zero(), None);
+    }
+
+    #[test]
+    fn returns_scale_with_reference_and_zero() {
+        let ureg = scales_registry();
+        let above_airfield = ureg.scale("above_airfield").unwrap();
+        assert_eq!(above_airfield.unit(), &parse_delta(&ureg, "ft"));
+        assert!(!above_airfield.is_root());
+        assert_eq!(above_airfield.reference(), ureg.scale("altitude"));
+        assert_eq!(above_airfield.zero(), Some(250.0));
+    }
+
+    #[test]
+    fn accepts_a_reference_that_has_a_reference() {
+        let mut ureg = scales_registry();
+        let m = parse_delta(&ureg, "m");
+        let above_airfield = ureg.scale("above_airfield").unwrap();
+        let above_tower = ureg
+            .add_scale(ScaleDef::new(
+                "above_tower",
+                "atw",
+                &m,
+                &above_airfield,
+                100.0,
+            ))
+            .unwrap();
+        let reference = above_tower.reference().unwrap();
+        assert_eq!(reference, above_airfield);
+        assert_eq!(reference.reference(), ureg.scale("altitude"));
+    }
+
+    #[test]
+    fn shares_identifiers_with_its_own_unit() {
+        let mut ureg = mks_registry();
+        let m = parse_delta(&ureg, "m");
+        let km = parse_delta(&ureg, "km");
+        // The unit's symbol, the unit's name as an alias, and a prefixed form.
+        ureg.add_scale(ScaleDef::root("height", "m", &m).alias("meter"))
+            .unwrap();
+        ureg.add_scale(ScaleDef::root("distance", "km", &km))
+            .unwrap();
+    }
+
+    #[test]
+    fn rejects_identifier_of_another_unit() {
+        let mut ureg = mks_registry();
+        let m = parse_delta(&ureg, "m");
+        let cases = [
+            (ScaleDef::root("second", "alt", &m), "second"), // name
+            (ScaleDef::root("altitude", "s", &m), "s"),      // symbol
+            (ScaleDef::root("altitude", "alt", &m).alias("s"), "s"), // alias
+            (ScaleDef::root("altitude", "km", &m), "km"),    // prefixed form
+        ];
+        for (def, taken) in cases {
+            assert_fails(ureg.add_scale(def), &duplicate(taken));
+        }
+    }
+
+    #[test]
+    fn rejects_identifier_of_another_scale() {
+        let mut ureg = scales_registry();
+        let m = parse_delta(&ureg, "m");
+        let cases = [
+            (ScaleDef::root("altitude", "x", &m), "altitude"), // name
+            (ScaleDef::root("x", "alt", &m), "alt"),           // symbol
+            (ScaleDef::root("x", "y", &m).alias("aal"), "aal"), // alias
+            (ScaleDef::root("alt", "x", &m), "alt"),           // name equal to a symbol
+        ];
+        for (def, taken) in cases {
+            assert_fails(ureg.add_scale(def), &duplicate(taken));
+        }
+    }
+
+    #[test]
+    fn rejects_alias_repeating_an_identifier() {
+        let mut ureg = mks_registry();
+        let m = parse_delta(&ureg, "m");
+        let cases = [
+            (
+                ScaleDef::root("altitude", "alt", &m).alias("altitude"),
+                "altitude",
+            ),
+            (ScaleDef::root("altitude", "alt", &m).alias("alt"), "alt"),
+            (
+                ScaleDef::root("altitude", "alt", &m)
+                    .alias("elevation")
+                    .alias("elevation"),
+                "elevation",
+            ),
+        ];
+        for (def, taken) in cases {
+            assert_fails(ureg.add_scale(def), &duplicate(taken));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_identifier() {
+        let mut ureg = mks_registry();
+        let m = parse_delta(&ureg, "m");
+        let cases = [
+            ScaleDef::root("1st", "alt", &m),
+            ScaleDef::root("altitude", "1st", &m),
+            ScaleDef::root("altitude", "alt", &m).alias("1st"),
+        ];
+        for def in cases {
+            let expected = UnitError::InvalidName { name: "1st".into() };
+            assert_fails(ureg.add_scale(def), &expected);
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_zero() {
+        let mut ureg = scales_registry();
+        let m = parse_delta(&ureg, "m");
+        let altitude = ureg.scale("altitude").unwrap();
+        for zero in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let result = ureg.add_scale(ScaleDef::new("invalid", "na", &m, &altitude, zero));
+            let expected = UnitError::NonFiniteZero {
+                name: "invalid".into(),
+                registry: ureg.name().into(),
+                zero,
+            };
+            assert_fails(result, &expected);
+        }
+    }
+
+    #[test]
+    fn rejects_zero_out_of_range_in_the_scale_unit() {
+        let mut ureg = scales_registry();
+        let mm = parse_delta(&ureg, "mm");
+        let altitude = ureg.scale("altitude").unwrap();
+        let result = ureg.add_scale(ScaleDef::new("invalid", "na", &mm, &altitude, f64::MAX));
+        let expected = UnitError::ConversionOutOfRange {
+            from: "m".into(),
+            to: "mm".into(),
+        };
+        assert_fails(result, &expected);
+    }
+
+    #[test]
+    fn rejects_unit_from_another_registry() {
+        let mut ureg = mks_registry();
+        let other = mks_registry();
+        let m = parse_delta(&other, "m");
+        let result = ureg.add_scale(ScaleDef::root("altitude", "alt", &m));
+        let expected = UnitError::CrossRegistry {
+            left: ureg.id(),
+            right: other.id(),
+        };
+        assert_fails(result, &expected);
+    }
+
+    #[test]
+    fn rejects_reference_from_another_registry() {
+        let mut ureg = mks_registry();
+        let other = scales_registry();
+        let m = parse_delta(&ureg, "m");
+        let altitude = other.scale("altitude").unwrap();
+        let result = ureg.add_scale(ScaleDef::new("above_airfield", "aal", &m, &altitude, 250.0));
+        let expected = UnitError::CrossRegistry {
+            left: ureg.id(),
+            right: other.id(),
+        };
+        assert_fails(result, &expected);
+    }
+
+    #[test]
+    fn rejects_unit_incompatible_with_the_reference() {
+        let mut ureg = scales_registry();
+        let s = parse_delta(&ureg, "s");
+        let altitude = ureg.scale("altitude").unwrap();
+        let result = ureg.add_scale(ScaleDef::new("elapsed", "el", &s, &altitude, 0.0));
+        let expected = UnitError::IncompatibleDimensions {
+            left: s.dimension().clone(),
+            right: altitude.dimension().clone(),
+        };
+        assert_fails(result, &expected);
+    }
+
+    #[test]
+    fn rejects_unit_partially_compatible_with_the_reference() {
+        let mut ureg = mks_registry();
+        let rad = parse_delta(&ureg, "rad");
+        let one = DeltaUnit::dimensionless();
+        let bearing = ureg
+            .add_scale(ScaleDef::root("bearing", "brg", &rad))
+            .unwrap();
+        let result = ureg.add_scale(ScaleDef::new("ratio", "rt", &one, &bearing, 0.0));
+        let expected = UnitError::PartiallyCompatibleDimensions {
+            left: one.dimension().clone(),
+            right: rad.dimension().clone(),
+        };
+        assert_fails(result, &expected);
+    }
+
+    #[test]
+    fn unit_cannot_take_an_identifier_of_a_scale() {
+        let mut ureg = scales_registry();
+        let m = parse_delta(&ureg, "m");
+        let cases = [
+            (DerivedDef::new("altitude", "x", &m), "altitude"), // name
+            (DerivedDef::new("x", "alt", &m), "alt"),           // symbol
+            (DerivedDef::new("x", "y", &m).alias("aal"), "aal"), // alias
+        ];
+        for (def, taken) in cases {
+            assert_fails(ureg.add_derived(def), &duplicate(taken));
+        }
+    }
+}
+
+mod scale {
+    use super::*;
+
+    #[test]
+    fn finds_by_name_symbol_and_alias() {
+        let mut ureg = scales_registry();
+        let m = parse_delta(&ureg, "m");
+        let depth = ureg
+            .add_scale(ScaleDef::root("depth", "dep", &m).alias("sounding"))
+            .unwrap();
+        for ident in ["depth", "dep", "sounding"] {
+            assert_eq!(ureg.scale(ident), Some(depth.clone()), "{ident}");
+        }
+        assert_eq!(ureg.scale("unknown"), None);
+    }
+
+    #[test]
+    fn does_not_find_a_unit() {
+        let ureg = scales_registry();
+        for ident in ["m", "meter", "km"] {
+            assert_eq!(ureg.scale(ident), None, "{ident}");
+        }
+    }
+
+    #[test]
+    fn unit_lookup_does_not_find_a_scale() {
+        let ureg = scales_registry();
+        for ident in ["altitude", "alt"] {
+            assert_eq!(ureg.get(ident), None, "{ident}");
+        }
+    }
+
+    #[test]
+    fn shared_identifier_finds_the_unit_and_the_scale() {
+        let mut ureg = mks_registry();
+        let km = parse_delta(&ureg, "km");
+        let distance = ureg
+            .add_scale(ScaleDef::root("distance", "km", &km))
+            .unwrap();
+        assert_eq!(ureg.get("km"), Some(Unit::Delta(km)));
+        assert_eq!(ureg.scale("km"), Some(distance));
+    }
+
+    #[test]
+    fn unit_expression_rejects_a_scale() {
+        let ureg = scales_registry();
+        let cases = [
+            ("altitude", "altitude"),   // name
+            ("alt", "alt"),             // symbol
+            ("altitude/s", "altitude"), // inside a compound
+        ];
+        for (expr, name) in cases {
+            let expected = UnitError::ScaleInUnitExpression {
+                name: name.into(),
+                registry: ureg.name().into(),
+            };
+            assert_fails(ureg.parse(expr), &expected);
+        }
+    }
+
+    #[test]
+    fn unit_added_later_can_share_a_prefixed_form() {
+        let mut ureg = mks_registry();
+        let m = parse_delta(&ureg, "m");
+        let kft = ureg.add_scale(ScaleDef::root("kft", "kft_s", &m)).unwrap();
+        let ft = ureg
+            .add_derived(
+                DerivedDef::new("foot", "ft", &m)
+                    .factor(0.3048)
+                    .prefixes(&["si"]),
+            )
+            .unwrap();
+        // Not checked when the unit is added: `kft` now also reads as kilo + foot.
+        let (factor, base) = parse_delta(&ureg, "kft").to_base().unwrap();
+        assert_factor_close(factor, 304.8);
+        assert_eq!(base, m);
+        assert_ne!(parse_delta(&ureg, "kft"), ft);
+        assert_eq!(ureg.scale("kft"), Some(kft));
+    }
+
+    #[test]
+    fn scale_name_wins_over_a_refused_prefix() {
+        let mut ureg = mks_registry();
+        let m = parse_delta(&ureg, "m");
+        // `kh` also reads as kilo + hour, and hours take no prefix.
+        ureg.add_scale(ScaleDef::root("kh", "khs", &m)).unwrap();
+        let expected = UnitError::ScaleInUnitExpression {
+            name: "kh".into(),
+            registry: ureg.name().into(),
+        };
+        assert_fails(ureg.parse("kh"), &expected);
     }
 }
 
