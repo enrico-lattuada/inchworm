@@ -1,19 +1,22 @@
-//! [`Converter`]: a reusable conversion between two compatible units.
+//! [`Converter`]: a reusable conversion between two compatible units or two related scales.
 
 use inchworm_dimensions::{CompatPolicy, Compatibility};
 use std::fmt;
 
 use crate::{
-    DeltaUnit, PointUnit, UnitError, UnitRegistryId, atom_ids::check_same_registry, factor::Factor,
+    DeltaUnit, PointUnit, Scale, UnitError, UnitRegistryId, atom_ids::check_same_registry,
+    factor::Factor,
 };
 
-/// A reusable conversion between two compatible units: a reading `x` in the
-/// source unit is `apply(x) = x · factor + offset` in the target unit.
+/// A reusable conversion between two compatible units or two related scales: a reading `x`
+/// in the source is `apply(x) = x · factor + offset` in the target.
 ///
-/// Built by [`Unit::converter_to`](crate::Unit::converter_to) or
-/// [`DeltaUnit::converter_to`](crate::DeltaUnit::converter_to), and validated once,
-/// so applying it to many values is a multiply-add each. The offset is non-zero
-/// only when a point unit (`degC`, `degF`) is involved; see [`is_linear`](Self::is_linear).
+/// Built by [`Unit::converter_to`](crate::Unit::converter_to),
+/// [`DeltaUnit::converter_to`](crate::DeltaUnit::converter_to), or
+/// [`Scale::converter_to`](crate::Scale::converter_to), and validated once, so applying it to
+/// many values is a multiply-add each. The offset is non-zero only when a point unit (`degC`,
+/// `degF`) is involved, or between two scales whose zeros differ; see
+/// [`is_linear`](Self::is_linear).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Converter {
     factor: f64,
@@ -31,7 +34,7 @@ impl Converter {
         })
     }
 
-    /// Converts `x` from the source unit to the target unit: `x · factor + offset`.
+    /// Converts `x` from the source unit or scale to the target: `x · factor + offset`.
     pub fn apply(self, x: f64) -> f64 {
         x * self.factor + self.offset
     }
@@ -54,7 +57,8 @@ impl Converter {
     }
 
     /// The offset of [`apply`](Self::apply), in target units: `0` unless a point unit is
-    /// involved (e.g., `32` from `degC` to `degF`).
+    /// involved (e.g., `32` from `degC` to `degF`) or the zeros of two scales differ (`250` from
+    /// height above an airfield at 250 m to altitude in metres).
     pub fn offset(self) -> f64 {
         self.offset
     }
@@ -63,15 +67,17 @@ impl Converter {
 /// One side of a conversion: a delta unit and the origin of its readings.
 ///
 /// A [`DeltaUnit`] is itself with origin `0`; a [`PointUnit`] is its delta
-/// with origin `offset`. Borrowed, so building a converter clones nothing.
+/// with origin `offset`; a [`Scale`] is its unit with the position of its zero
+/// above its root's zero as origin. Borrowed, so building a converter clones nothing.
 pub(crate) struct Endpoint<'a> {
     /// The delta unit of the readings: their numerical factor and dimension.
     delta: &'a DeltaUnit,
     /// Where `0` of this unit sits, in `delta`'s units.
     origin: f64,
-    /// The registry of the unit itself (a point's own atom, not only its delta's).
+    /// The registry of the unit or scale itself (a point's or a scale's own, not only its
+    /// delta's).
     registry_id: Option<UnitRegistryId>,
-    /// How this side prints in errors: the point itself, not its delta.
+    /// How this side prints in errors: the point or the scale itself, not its delta.
     unit: &'a dyn fmt::Display,
 }
 
@@ -95,6 +101,19 @@ impl<'a> Endpoint<'a> {
             unit: point,
         }
     }
+
+    /// Builds an [`Endpoint`] from a [`Scale`].
+    ///
+    /// The origin is measured from the scale's root, so two such endpoints give a meaningful
+    /// converter only for scales with the same root; [`Scale::converter_to`] checks it.
+    pub(crate) fn of_scale(scale: &'a Scale) -> Self {
+        Self {
+            delta: scale.unit(),
+            origin: scale.origin(),
+            registry_id: Some(scale.registry_id()),
+            unit: scale,
+        }
+    }
 }
 
 /// Builds the converter from `from` to `to`:
@@ -102,7 +121,7 @@ impl<'a> Endpoint<'a> {
 ///
 /// # Errors
 ///
-/// Returns [`UnitError::CrossRegistry`] if the two units come from different registries.
+/// Returns [`UnitError::CrossRegistry`] if the two sides come from different registries.
 /// Returns [`UnitError::IncompatibleDimensions`] if their base signatures differ.
 /// Returns [`UnitError::PartiallyCompatibleDimensions`] if they share a base signature
 /// but are different kinds.

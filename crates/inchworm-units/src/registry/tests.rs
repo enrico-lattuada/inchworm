@@ -876,6 +876,49 @@ mod scale {
     }
 }
 
+mod scale_conversion {
+    use super::*;
+
+    #[test]
+    fn scales_of_a_registry_convert_as_defined() {
+        let ureg = scales_registry();
+        let above_airfield = ureg.scale("above_airfield").unwrap();
+        let altitude = ureg.scale("altitude").unwrap();
+        assert!(above_airfield.is_related_to(&altitude));
+        let converter = above_airfield.converter_to(&altitude).unwrap();
+        // 100 ft above the airfield is 30.48 m above it, so 280.48 m of altitude.
+        assert_close(converter.apply(100.0), 280.48);
+    }
+
+    #[test]
+    fn unrelated_scales_are_reported_by_symbol() {
+        let ureg = scales_registry();
+        let altitude = ureg.scale("altitude").unwrap();
+        let road_position = ureg.scale("road_position").unwrap();
+        assert!(!altitude.is_related_to(&road_position));
+        let actual = altitude.converter_to(&road_position).unwrap_err();
+        let expected = UnitError::UnrelatedScales {
+            left: "alt".into(),
+            right: "pos".into(),
+        };
+        assert!(errors_match(&actual, &expected), "{actual:?}");
+    }
+
+    #[test]
+    fn unrelated_scales_are_reported_before_incompatible_dimensions() {
+        let mut ureg = scales_registry();
+        let s = parse_delta(&ureg, "s");
+        let elapsed = ureg.add_scale(ScaleDef::root("elapsed", "el", &s)).unwrap();
+        let altitude = ureg.scale("altitude").unwrap();
+        let actual = altitude.converter_to(&elapsed).unwrap_err();
+        let expected = UnitError::UnrelatedScales {
+            left: "alt".into(),
+            right: "el".into(),
+        };
+        assert!(errors_match(&actual, &expected), "{actual:?}");
+    }
+}
+
 mod aliases {
     use super::*;
 

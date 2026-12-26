@@ -340,6 +340,13 @@ pub(crate) fn errors_match(actual: &UnitError, expected: &UnitError) -> bool {
                 },
             ) => name == expected_name && registry == expected_registry,
             (
+                UnitError::UnrelatedScales { left, right },
+                UnitError::UnrelatedScales {
+                    left: expected_left,
+                    right: expected_right,
+                },
+            ) => left == expected_left && right == expected_right,
+            (
                 UnitError::NotComposable { name },
                 UnitError::NotComposable {
                     name: expected_name,

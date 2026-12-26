@@ -96,6 +96,14 @@ pub enum UnitError {
     )]
     ScaleInUnitExpression { name: String, registry: String },
 
+    /// `left` and `right` are scales whose zeros are not placed, directly or through other
+    /// scales, on a common scale. Where one zero lies relative to the other is then unknown, so
+    /// nothing converts between them, even when they have the same unit.
+    #[error(
+        "cannot relate scales `{left}` and `{right}`: their zeros are not placed on a common scale"
+    )]
+    UnrelatedScales { left: String, right: String },
+
     /// `name` is a point unit (a reading such as `degC`), which cannot be multiplied, divided,
     /// or raised to a power. For a rate such as `degC/min`, use the delta unit: `K/min`.
     #[error("point unit `{name}` cannot be multiplied, divided, or raised to a power")]
