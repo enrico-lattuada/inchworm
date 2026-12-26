@@ -134,6 +134,19 @@ fn parse_file(src: &str) -> Result<UnitFile, UnitError> {
     Ok(file)
 }
 
+/// Adds every prefix of `families` to `registry`, each in its family.
+fn add_prefixes(
+    registry: &mut UnitRegistry,
+    families: &BTreeMap<String, BTreeMap<String, PrefixEntry>>,
+) -> Result<(), UnitError> {
+    for (family, prefixes) in families {
+        for (name, prefix) in prefixes {
+            registry.add_prefix(name, &prefix.symbol, prefix.factor, family)?;
+        }
+    }
+    Ok(())
+}
+
 /// The prefix families `list` names, each named union replaced by its families.
 fn expand_families<'a>(
     list: &'a [String],
@@ -191,6 +204,31 @@ fn base_def(
     Ok(def)
 }
 
+/// Adds every base unit of `bases` to `registry`, those of irreducible dimensions first.
+///
+/// A base unit of a compound dimension needs the base units of its other factors, so it can
+/// rely only on irreducible ones, not on another compound base.
+fn add_bases(
+    registry: &mut UnitRegistry,
+    bases: &BTreeMap<String, BaseEntry>,
+    unions: &BTreeMap<String, Vec<String>>,
+) -> Result<(), UnitError> {
+    // Base units of irreducible dimensions first: a base unit of a compound dimension needs the
+    // base units of its other factors. A compound base can therefore rely only on irreducible
+    // ones, not on another compound base.
+    let defs = bases
+        .iter()
+        .map(|(name, base)| base_def(registry, name, base, unions))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (irreducible, compound): (Vec<_>, Vec<_>) = defs
+        .into_iter()
+        .partition(|def| def.dimension().is_irreducible());
+    for def in irreducible.into_iter().chain(compound) {
+        registry.add_base(def)?;
+    }
+    Ok(())
+}
+
 fn derived_def(
     name: &str,
     entry: &DerivedEntry,
@@ -225,6 +263,142 @@ fn point_def(
         .aliases
         .iter()
         .fold(def, |def, alias| def.alias(alias)))
+}
+
+enum Pending<'a> {
+    Derived(&'a DerivedEntry),
+    Point(&'a PointEntry),
+}
+
+impl Pending<'_> {
+    fn symbol(&self) -> &str {
+        match self {
+            Pending::Derived(e) => &e.symbol,
+            Pending::Point(e) => &e.symbol,
+        }
+    }
+
+    fn aliases(&self) -> &[String] {
+        match self {
+            Pending::Derived(e) => &e.aliases,
+            Pending::Point(e) => &e.aliases,
+        }
+    }
+
+    fn source(&self) -> &str {
+        match self {
+            Pending::Derived(e) => &e.definition,
+            Pending::Point(e) => &e.delta,
+        }
+    }
+}
+
+/// The pending entry `ident` refers to, if any, following, `resolve_ident`'s order.
+fn dependency<'a>(
+    ident: &str,
+    index: &HashMap<String, &'a str>,
+    prefixes: &HashSet<String>,
+    registry: &UnitRegistry,
+) -> Option<&'a str> {
+    if let Some(&name) = index.get(lookup_key(ident).as_ref()) {
+        return Some(name);
+    }
+    if registry.get(ident).is_some() {
+        return None;
+    }
+    ident
+        .char_indices()
+        .rev()
+        .filter(|&(split, _)| split > 0)
+        .find_map(|(split, _)| {
+            let (prefix, stem) = ident.split_at(split);
+            if !prefixes.contains(lookup_key(prefix).as_ref()) {
+                return None;
+            }
+            index.get(lookup_key(stem).as_ref()).copied()
+        })
+}
+
+/// Every identifier of `entries` (name, symbol, aliases), look-alikes folded, mapped to its
+/// entry's name.
+///
+/// # Errors
+///
+/// Returns [`UnitError::DuplicateName`] if two entries share an identifier.
+fn identifier_index<'a>(
+    entries: impl IntoIterator<Item = (&'a str, &'a str, &'a [String])>,
+    registry: &str,
+) -> Result<HashMap<String, &'a str>, UnitError> {
+    let mut index = HashMap::new();
+    for (name, symbol, aliases) in entries {
+        let idents = [name, symbol]
+            .into_iter()
+            .chain(aliases.iter().map(String::as_str));
+        for ident in idents {
+            if let Some(other) = index.insert(lookup_key(ident).into_owned(), name)
+                && other != name
+            {
+                return Err(UnitError::DuplicateName {
+                    name: ident.into(),
+                    registry: registry.into(),
+                });
+            }
+        }
+    }
+    Ok(index)
+}
+
+/// Adds every derived and point unit of `file` to `registry`, each after the units its
+/// definition refers to.
+fn add_units(registry: &mut UnitRegistry, file: &UnitFile) -> Result<(), UnitError> {
+    let entries = file
+        .derived
+        .iter()
+        .map(|(name, e)| (name, Pending::Derived(e)))
+        .chain(file.point.iter().map(|(name, e)| (name, Pending::Point(e))));
+    let mut pending: HashMap<&str, Pending> = HashMap::new();
+    for (name, entry) in entries {
+        if pending.insert(name, entry).is_some() {
+            return Err(UnitError::DuplicateName {
+                name: name.into(),
+                registry: registry.name().into(),
+            });
+        }
+    }
+    let entries = pending
+        .iter()
+        .map(|(&name, entry)| (name, entry.symbol(), entry.aliases()));
+    let index = identifier_index(entries, registry.name())?;
+    let prefixes: HashSet<String> = file
+        .prefix
+        .values()
+        .flatten()
+        .flat_map(|(name, prefix)| [name.as_str(), prefix.symbol.as_str()])
+        .map(|ident| lookup_key(ident).into_owned())
+        .collect();
+    let graph: HashMap<String, Vec<String>> = pending
+        .iter()
+        .map(|(&name, entry)| {
+            let deps = idents(entry.source())
+                .iter()
+                .filter_map(|ident| dependency(ident, &index, &prefixes, registry))
+                .map(str::to_string)
+                .collect();
+            (name.to_string(), deps)
+        })
+        .collect();
+    let order = topological_order(&graph).map_err(|names| UnitError::CyclicDefinition { names })?;
+    for name in order {
+        match pending[name.as_str()] {
+            Pending::Derived(entry) => {
+                registry.add_derived(derived_def(&name, entry, &file.prefix_union))?;
+            }
+            Pending::Point(entry) => {
+                registry.add_point(point_def(registry, &name, entry)?)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The definition of the scale `name`. The scale `entry` refers to must already be registered.
@@ -282,22 +456,14 @@ fn scale_order(
     scales: &BTreeMap<String, ScaleEntry>,
     registry: &str,
 ) -> Result<Vec<String>, UnitError> {
-    let mut index = HashMap::new();
-    for (name, entry) in scales {
-        let idents = [name.as_str(), entry.symbol.as_str()]
-            .into_iter()
-            .chain(entry.aliases.iter().map(String::as_str));
-        for ident in idents {
-            if let Some(other) = index.insert(lookup_key(ident).into_owned(), name)
-                && other != name
-            {
-                return Err(UnitError::DuplicateName {
-                    name: ident.into(),
-                    registry: registry.into(),
-                });
-            }
-        }
-    }
+    let entries = scales.iter().map(|(name, entry)| {
+        (
+            name.as_str(),
+            entry.symbol.as_str(),
+            entry.aliases.as_slice(),
+        )
+    });
+    let index = identifier_index(entries, registry)?;
     let graph = scales
         .iter()
         .map(|(name, entry)| {
@@ -340,58 +506,20 @@ fn system(registry: &UnitRegistry, name: &str, entry: &SystemEntry) -> Result<Sy
     Ok(system)
 }
 
-enum Pending<'a> {
-    Derived(&'a DerivedEntry),
-    Point(&'a PointEntry),
-}
-
-impl Pending<'_> {
-    fn symbol(&self) -> &str {
-        match self {
-            Pending::Derived(e) => &e.symbol,
-            Pending::Point(e) => &e.symbol,
-        }
+/// Adds every system of `systems` to `registry`, then sets `default_system`, if given, as the
+/// default.
+fn add_systems(
+    registry: &mut UnitRegistry,
+    systems: &BTreeMap<String, SystemEntry>,
+    default_system: Option<&str>,
+) -> Result<(), UnitError> {
+    for (name, entry) in systems {
+        registry.add_system(system(registry, name, entry)?)?;
     }
-
-    fn aliases(&self) -> &[String] {
-        match self {
-            Pending::Derived(e) => &e.aliases,
-            Pending::Point(e) => &e.aliases,
-        }
+    if let Some(name) = default_system {
+        registry.set_default_system(name)?;
     }
-
-    fn source(&self) -> &str {
-        match self {
-            Pending::Derived(e) => &e.definition,
-            Pending::Point(e) => &e.delta,
-        }
-    }
-}
-
-/// The pending entry `ident` refers to, if any, following, `resolve_ident`'s order.
-fn dependency<'a>(
-    ident: &str,
-    index: &HashMap<String, &'a str>,
-    prefixes: &HashSet<String>,
-    registry: &UnitRegistry,
-) -> Option<&'a str> {
-    if let Some(&name) = index.get(lookup_key(ident).as_ref()) {
-        return Some(name);
-    }
-    if registry.get(ident).is_some() {
-        return None;
-    }
-    ident
-        .char_indices()
-        .rev()
-        .filter(|&(split, _)| split > 0)
-        .find_map(|(split, _)| {
-            let (prefix, stem) = ident.split_at(split);
-            if !prefixes.contains(lookup_key(prefix).as_ref()) {
-                return None;
-            }
-            index.get(lookup_key(stem).as_ref()).copied()
-        })
+    Ok(())
 }
 
 /// Builds a new registry, owning `dims`, from the definition file `src`.
@@ -402,92 +530,16 @@ pub(crate) fn load_registry(
     let file = parse_file(src)?;
     let mut ureg =
         UnitRegistry::new_with_meta(&file.registry.name, &file.registry.version, dims.into());
-    for (family, prefixes) in &file.prefix {
-        for (name, prefix) in prefixes {
-            ureg.add_prefix(name, &prefix.symbol, prefix.factor, family)?;
-        }
-    }
+    add_prefixes(&mut ureg, &file.prefix)?;
     validate_unions(&file, ureg.name())?;
-    // Base units of irreducible dimensions first: a base unit of a compound dimension needs the
-    // base units of its other factors. A compound base can therefore rely only on irreducible
-    // ones, not on another compound base.
-    let defs = file
-        .base
-        .iter()
-        .map(|(name, base)| base_def(&ureg, name, base, &file.prefix_union))
-        .collect::<Result<Vec<_>, _>>()?;
-    let (irreducible, compound): (Vec<_>, Vec<_>) = defs
-        .into_iter()
-        .partition(|def| def.dimension().is_irreducible());
-    for def in irreducible.into_iter().chain(compound) {
-        ureg.add_base(def)?;
-    }
-    let entries = file
-        .derived
-        .iter()
-        .map(|(name, e)| (name, Pending::Derived(e)))
-        .chain(file.point.iter().map(|(name, e)| (name, Pending::Point(e))));
-    let mut pending: HashMap<&str, Pending> = HashMap::new();
-    for (name, entry) in entries {
-        if pending.insert(name, entry).is_some() {
-            return Err(UnitError::DuplicateName {
-                name: name.into(),
-                registry: ureg.name().into(),
-            });
-        }
-    }
-    let mut index: HashMap<String, &str> = HashMap::new();
-    for (&name, entry) in &pending {
-        let idents = [name, entry.symbol()]
-            .into_iter()
-            .chain(entry.aliases().iter().map(String::as_str));
-        for ident in idents {
-            if let Some(other) = index.insert(lookup_key(ident).into_owned(), name)
-                && other != name
-            {
-                return Err(UnitError::DuplicateName {
-                    name: ident.into(),
-                    registry: ureg.name().into(),
-                });
-            }
-        }
-    }
-    let prefixes: HashSet<String> = file
-        .prefix
-        .values()
-        .flatten()
-        .flat_map(|(name, prefix)| [name.as_str(), prefix.symbol.as_str()])
-        .map(|ident| lookup_key(ident).into_owned())
-        .collect();
-    let graph: HashMap<String, Vec<String>> = pending
-        .iter()
-        .map(|(&name, entry)| {
-            let deps = idents(entry.source())
-                .iter()
-                .filter_map(|ident| dependency(ident, &index, &prefixes, &ureg))
-                .map(str::to_string)
-                .collect();
-            (name.to_string(), deps)
-        })
-        .collect();
-    let order = topological_order(&graph).map_err(|names| UnitError::CyclicDefinition { names })?;
-    for name in order {
-        match pending[name.as_str()] {
-            Pending::Derived(entry) => {
-                ureg.add_derived(derived_def(&name, entry, &file.prefix_union))?;
-            }
-            Pending::Point(entry) => {
-                ureg.add_point(point_def(&ureg, &name, entry)?)?;
-            }
-        }
-    }
+    add_bases(&mut ureg, &file.base, &file.prefix_union)?;
+    add_units(&mut ureg, &file)?;
     add_scales(&mut ureg, &file.scale)?;
-    for (name, entry) in &file.system {
-        ureg.add_system(system(&ureg, name, entry)?)?;
-    }
-    if let Some(name) = &file.registry.default_system {
-        ureg.set_default_system(name)?;
-    }
+    add_systems(
+        &mut ureg,
+        &file.system,
+        file.registry.default_system.as_deref(),
+    )?;
     Ok(ureg)
 }
 
