@@ -46,9 +46,10 @@ pub(crate) fn test_registry() -> UnitRegistry {
     ureg
 }
 
-/// [`test_registry`] with `foot`/`ft` and three scales: `altitude`/`alt` in `m`,
-/// `above_airfield`/`aal` in `ft` with its zero at 250 on `altitude`, and `road_position`/`pos`
-/// in `m`, related to neither.
+/// [`test_registry`] with `foot`/`ft` and four scales: `altitude`/`alt` in `m`,
+/// `above_airfield`/`aal` in `ft` with its zero at 250 on `altitude`, `above_tower`/`twr` in `m`
+/// with its zero at 100 on `above_airfield`, and `road_position`/`pos` in `m`, related to none
+/// of them.
 pub(crate) fn scales_registry() -> UnitRegistry {
     let mut ureg = test_registry();
     let Unit::Delta(meter) = ureg.get("m").unwrap() else {
@@ -60,12 +61,21 @@ pub(crate) fn scales_registry() -> UnitRegistry {
     let altitude = ureg
         .add_scale(ScaleDef::root("altitude", "alt", &meter))
         .unwrap();
+    let above_airfield = ureg
+        .add_scale(ScaleDef::new(
+            "above_airfield",
+            "aal",
+            &foot,
+            &altitude,
+            250.0,
+        ))
+        .unwrap();
     ureg.add_scale(ScaleDef::new(
-        "above_airfield",
-        "aal",
-        &foot,
-        &altitude,
-        250.0,
+        "above_tower",
+        "twr",
+        &meter,
+        &above_airfield,
+        100.0,
     ))
     .unwrap();
     ureg.add_scale(ScaleDef::root("road_position", "pos", &meter))

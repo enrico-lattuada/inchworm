@@ -142,7 +142,7 @@ impl<M: Magnitude> ScaleValue<M> {
 ///
 /// Returns [`QuantityError::ReadingArgument`] if `quantity` is a reading in a point unit.
 /// Returns [`QuantityError::Unit`] if `quantity` does not convert to the scale's unit.
-fn in_scale_unit<M: Magnitude>(
+pub(crate) fn in_scale_unit<M: Magnitude>(
     quantity: &Quantity<M>,
     scale: &Scale,
 ) -> Result<M::Output, QuantityError> {

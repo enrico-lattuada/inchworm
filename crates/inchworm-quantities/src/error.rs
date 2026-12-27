@@ -43,6 +43,11 @@ pub enum QuantityError {
     #[error("`{text}` has a magnitude but no scale name")]
     MissingScale { text: String },
 
+    /// A tolerance was negative or not a number. `tolerance` is the tolerance in the unit the
+    /// comparison was made in.
+    #[error("cannot use `{tolerance}` as a tolerance: it is negative or not a number")]
+    InvalidTolerance { tolerance: String },
+
     /// A unit operation failed: incompatible dimensions, a conversion out of range, ...
     /// See [`UnitError`](inchworm_units::UnitError) for detail.
     #[error(transparent)]
