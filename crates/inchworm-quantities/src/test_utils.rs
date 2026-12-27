@@ -3,7 +3,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use inchworm_dimensions::DimRegistry;
-use inchworm_units::{BaseDef, DerivedDef, PointDef, Unit, UnitRegistry};
+use inchworm_units::{BaseDef, DerivedDef, PointDef, Scale, ScaleDef, Unit, UnitRegistry};
 
 use crate::Quantity;
 
@@ -46,9 +46,42 @@ pub(crate) fn test_registry() -> UnitRegistry {
     ureg
 }
 
+/// [`test_registry`] with `foot`/`ft` and three scales: `altitude`/`alt` in `m`,
+/// `above_airfield`/`aal` in `ft` with its zero at 250 on `altitude`, and `road_position`/`pos`
+/// in `m`, related to neither.
+pub(crate) fn scales_registry() -> UnitRegistry {
+    let mut ureg = test_registry();
+    let Unit::Delta(meter) = ureg.get("m").unwrap() else {
+        panic!("meter should be a delta unit")
+    };
+    let foot = ureg
+        .add_derived(DerivedDef::new("foot", "ft", &meter).factor(0.3048))
+        .unwrap();
+    let altitude = ureg
+        .add_scale(ScaleDef::root("altitude", "alt", &meter))
+        .unwrap();
+    ureg.add_scale(ScaleDef::new(
+        "above_airfield",
+        "aal",
+        &foot,
+        &altitude,
+        250.0,
+    ))
+    .unwrap();
+    ureg.add_scale(ScaleDef::root("road_position", "pos", &meter))
+        .unwrap();
+    ureg
+}
+
 /// `expr` parsed in `ureg`; panics naming `expr` if it does not parse.
 pub(crate) fn unit(ureg: &UnitRegistry, expr: &str) -> Unit {
     ureg.parse(expr).unwrap_or_else(|e| panic!("{expr}: {e}"))
+}
+
+/// The scale `name` of `ureg`; panics naming `name` if there is none.
+pub(crate) fn scale(ureg: &UnitRegistry, name: &str) -> Scale {
+    ureg.parse_scale(name)
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
 /// Asserts that `actual` is within 1e-12 of `expected`, absolutely and relatively.

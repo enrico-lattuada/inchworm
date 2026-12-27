@@ -39,6 +39,10 @@ pub enum QuantityError {
     #[error("cannot read a magnitude from `{text}`")]
     InvalidMagnitude { text: String },
 
+    /// The text `text` is a magnitude alone, where a value on a scale also names its scale.
+    #[error("`{text}` has a magnitude but no scale name")]
+    MissingScale { text: String },
+
     /// A unit operation failed: incompatible dimensions, a conversion out of range, ...
     /// See [`UnitError`](inchworm_units::UnitError) for detail.
     #[error(transparent)]
