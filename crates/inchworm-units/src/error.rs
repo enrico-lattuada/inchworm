@@ -108,6 +108,12 @@ pub enum UnitError {
     #[error("unknown scale `{name}` in registry `{registry}`")]
     UnknownScale { name: String, registry: String },
 
+    /// `name` is a unit or a unit expression, and a scale was expected.
+    /// [`UnitRegistry::get`](crate::UnitRegistry::get) and
+    /// [`UnitRegistry::parse`](crate::UnitRegistry::parse) find units.
+    #[error("`{name}` is a unit in registry `{registry}`, not a scale")]
+    NotAScale { name: String, registry: String },
+
     /// `name` is a point unit (a reading such as `degC`), which cannot be multiplied, divided,
     /// or raised to a power. For a rate such as `degC/min`, use the delta unit: `K/min`.
     #[error("point unit `{name}` cannot be multiplied, divided, or raised to a power")]

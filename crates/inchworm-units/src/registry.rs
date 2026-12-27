@@ -67,8 +67,9 @@ pub(crate) const DEFAULT_REGISTRY_VERSION: &str = "0";
 /// The spelling given at registration is the one [`Display`](std::fmt::Display) prints.
 ///
 /// Units and scales are looked up separately: [`get`](Self::get) and [`parse`](Self::parse)
-/// find units, [`scale`](Self::scale) finds scales. An identifier names at most one unit and
-/// at most one scale, and it names both only when the scale is measured in that unit.
+/// find units, [`scale`](Self::scale) and [`parse_scale`](Self::parse_scale) find scales.
+/// An identifier names at most one unit and at most one scale, and it names both only when
+/// the scale is measured in that unit.
 ///
 /// ```
 /// use inchworm_dimensions::DimRegistry;
@@ -1091,6 +1092,33 @@ impl UnitRegistry {
     /// Returns [`UnitError::ScaleInUnitExpression`] if `expr` contains the name of a scale.
     pub fn parse(&self, expr: &str) -> Result<Unit, UnitError> {
         parse_unit_expr(expr, &|name| self.resolve_ident(name))
+    }
+
+    /// Returns the scale registered as `name` (its name, symbol, or an alias), or the reason
+    /// there is none. Surrounding whitespace is ignored.
+    ///
+    /// Identifiers are matched as in [`Self::scale`], look-alikes folded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnitError::NotAScale`] if `name` is a unit or a unit expression (`m`, `km`,
+    /// `m/s`).
+    /// Returns [`UnitError::UnknownScale`] for any other text.
+    pub fn parse_scale(&self, name: &str) -> Result<Scale, UnitError> {
+        let name = name.trim();
+        if let Some(scale) = self.scale(name) {
+            Ok(scale)
+        } else if self.parse(name).is_ok() {
+            Err(UnitError::NotAScale {
+                name: name.into(),
+                registry: self.name().into(),
+            })
+        } else {
+            Err(UnitError::UnknownScale {
+                name: name.into(),
+                registry: self.name().into(),
+            })
+        }
     }
 
     /// Parses a definition expression, numeric factors allowed (`3600 s`).

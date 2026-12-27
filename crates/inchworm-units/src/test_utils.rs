@@ -354,6 +354,13 @@ pub(crate) fn errors_match(actual: &UnitError, expected: &UnitError) -> bool {
                 },
             ) => name == expected_name && registry == expected_registry,
             (
+                UnitError::NotAScale { name, registry },
+                UnitError::NotAScale {
+                    name: expected_name,
+                    registry: expected_registry,
+                },
+            ) => name == expected_name && registry == expected_registry,
+            (
                 UnitError::NotComposable { name },
                 UnitError::NotComposable {
                     name: expected_name,

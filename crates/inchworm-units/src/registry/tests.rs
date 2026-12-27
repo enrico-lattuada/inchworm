@@ -1086,6 +1086,79 @@ mod get {
     }
 }
 
+mod parse_scale {
+    use super::*;
+
+    fn not_a_scale(name: &str) -> UnitError {
+        UnitError::NotAScale {
+            name: name.into(),
+            registry: "test-ureg".into(),
+        }
+    }
+
+    fn unknown_scale(name: &str) -> UnitError {
+        UnitError::UnknownScale {
+            name: name.into(),
+            registry: "test-ureg".into(),
+        }
+    }
+
+    #[test]
+    fn finds_by_name_symbol_and_alias() {
+        let mut ureg = scales_registry();
+        let m = parse_delta(&ureg, "m");
+        let depth = ureg
+            .add_scale(ScaleDef::root("depth", "dep", &m).alias("below_surface"))
+            .unwrap();
+        for ident in ["depth", "dep", "below_surface"] {
+            assert_eq!(ureg.parse_scale(ident).unwrap(), depth, "{ident}");
+        }
+    }
+
+    #[test]
+    fn ignores_surrounding_whitespace() {
+        let ureg = scales_registry();
+        assert_eq!(
+            ureg.parse_scale("  alt\t").unwrap(),
+            ureg.scale("alt").unwrap()
+        );
+    }
+
+    #[test]
+    fn says_that_a_unit_is_not_a_scale() {
+        let ureg = scales_registry();
+        // A registered unit, a prefixed form, a compound expression, and the unit one.
+        for text in ["m", "foot", "km", "m/s", "1"] {
+            assert_fails(ureg.parse_scale(text), &not_a_scale(text));
+        }
+    }
+
+    #[test]
+    fn reports_the_text_without_its_surrounding_whitespace() {
+        let ureg = scales_registry();
+        assert_fails(ureg.parse_scale(" m "), &not_a_scale("m"));
+        assert_fails(ureg.parse_scale(" parsec "), &unknown_scale("parsec"));
+    }
+
+    #[test]
+    fn finds_the_scale_of_an_identifier_shared_with_its_unit() {
+        let mut ureg = scales_registry();
+        let ft = parse_delta(&ureg, "ft");
+        let foot = ureg.add_scale(ScaleDef::root("foot", "ft", &ft)).unwrap();
+        assert_eq!(ureg.parse_scale("ft").unwrap(), foot);
+        assert_eq!(ureg.parse_scale("foot").unwrap(), foot);
+    }
+
+    #[test]
+    fn rejects_unknown_text() {
+        let ureg = scales_registry();
+        // Neither a scale nor a unit, a scale in an expression, a factor, and no text.
+        for text in ["parsec", "alt/s", "2 m", ""] {
+            assert_fails(ureg.parse_scale(text), &unknown_scale(text));
+        }
+    }
+}
+
 mod systems {
     use super::*;
     use crate::System;
