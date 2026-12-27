@@ -1,49 +1,50 @@
-//! Operators for quantities: each delegates to a `try_` method of [`Quantity`] and panics
-//! with its error message.
+//! Operators for quantities and scale values: each delegates to a `try_` method of
+//! [`Quantity`] or [`ScaleValue`] and panics with its error message.
 
-use crate::{Magnitude, Quantity};
+use crate::{Magnitude, Quantity, ScaleValue};
 use inchworm_units::DeltaUnit;
 
-/// Implements `$trait` for the four owned/borrowed combinations of quantity operands,
-/// delegating to `Quantity::$try_method` and panicking with its error message.
-macro_rules! impl_quantity_op {
-    ($trait:ident, $method:ident, $try_method:ident, $($bounds:tt)+) => {
-        #[doc = concat!("Delegates to [`Quantity::", stringify!($try_method), "`].")]
+/// Implements `$trait` for the four owned/borrowed combinations of a `$lhs` and a `$rhs`
+/// operand, with a `$output` as the result, delegating to `$lhs::$try_method` and panicking
+/// with its error message.
+macro_rules! impl_binary_op {
+    ($trait:ident, $method:ident, $lhs:ident, $rhs:ident, $output:ident, $try_method:ident, $($bounds:tt)+) => {
+        #[doc = concat!("Delegates to [`", stringify!($lhs), "::", stringify!($try_method), "`].")]
         ///
         /// # Panics
         ///
         /// Panics with the error message in the cases where that method returns an error.
-        impl<M: $($bounds)+> std::ops::$trait for &Quantity<M> {
-            type Output = Quantity<M>;
+        impl<M: $($bounds)+> std::ops::$trait<&$rhs<M>> for &$lhs<M> {
+            type Output = $output<M>;
             #[track_caller]
-            fn $method(self, rhs: &Quantity<M>) -> Self::Output {
+            fn $method(self, rhs: &$rhs<M>) -> Self::Output {
                 self.$try_method(rhs).unwrap_or_else(|e| panic!("{e}"))
             }
         }
 
-        /// Delegates to the impl for two borrowed quantities; panics under the same conditions.
-        impl<M: $($bounds)+> std::ops::$trait for Quantity<M> {
-            type Output = Quantity<M>;
+        /// Delegates to the impl for two borrowed operands; panics under the same conditions.
+        impl<M: $($bounds)+> std::ops::$trait<$rhs<M>> for $lhs<M> {
+            type Output = $output<M>;
             #[track_caller]
-            fn $method(self, rhs: Quantity<M>) -> Self::Output {
+            fn $method(self, rhs: $rhs<M>) -> Self::Output {
                 std::ops::$trait::$method(&self, &rhs)
             }
         }
 
-        /// Delegates to the impl for two borrowed quantities; panics under the same conditions.
-        impl<M: $($bounds)+> std::ops::$trait<&Quantity<M>> for Quantity<M> {
-            type Output = Quantity<M>;
+        /// Delegates to the impl for two borrowed operands; panics under the same conditions.
+        impl<M: $($bounds)+> std::ops::$trait<&$rhs<M>> for $lhs<M> {
+            type Output = $output<M>;
             #[track_caller]
-            fn $method(self, rhs: &Quantity<M>) -> Self::Output {
+            fn $method(self, rhs: &$rhs<M>) -> Self::Output {
                 std::ops::$trait::$method(&self, rhs)
             }
         }
 
-        /// Delegates to the impl for two borrowed quantities; panics under the same conditions.
-        impl<M: $($bounds)+> std::ops::$trait<Quantity<M>> for &Quantity<M> {
-            type Output = Quantity<M>;
+        /// Delegates to the impl for two borrowed operands; panics under the same conditions.
+        impl<M: $($bounds)+> std::ops::$trait<$rhs<M>> for &$lhs<M> {
+            type Output = $output<M>;
             #[track_caller]
-            fn $method(self, rhs: Quantity<M>) -> Self::Output {
+            fn $method(self, rhs: $rhs<M>) -> Self::Output {
                 std::ops::$trait::$method(self, &rhs)
             }
         }
@@ -95,23 +96,128 @@ macro_rules! impl_unit_op {
     };
 }
 
-impl_quantity_op!(
+// A quantity and a quantity.
+impl_binary_op!(
     Add,
     add,
+    Quantity,
+    Quantity,
+    Quantity,
     try_add,
     Magnitude<Output = M> + std::ops::Add<Output = M> + Clone
 );
-impl_quantity_op!(
+impl_binary_op!(
     Sub,
     sub,
+    Quantity,
+    Quantity,
+    Quantity,
     try_sub,
     Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone
 );
-impl_quantity_op!(Mul, mul, try_mul, std::ops::Mul<Output = M> + Clone);
-impl_quantity_op!(Div, div, try_div, std::ops::Div<Output = M> + Clone);
+impl_binary_op!(
+    Mul,
+    mul,
+    Quantity,
+    Quantity,
+    Quantity,
+    try_mul,
+    std::ops::Mul<Output = M> + Clone
+);
+impl_binary_op!(
+    Div,
+    div,
+    Quantity,
+    Quantity,
+    Quantity,
+    try_div,
+    std::ops::Div<Output = M> + Clone
+);
+
+// A scale value and a quantity, then two scale values.
+impl_binary_op!(
+    Add,
+    add,
+    ScaleValue,
+    Quantity,
+    ScaleValue,
+    try_add,
+    Magnitude<Output = M> + std::ops::Add<Output = M> + Clone
+);
+impl_binary_op!(
+    Sub,
+    sub,
+    ScaleValue,
+    Quantity,
+    ScaleValue,
+    try_sub,
+    Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone
+);
+impl_binary_op!(
+    Sub,
+    sub,
+    ScaleValue,
+    ScaleValue,
+    Quantity,
+    try_difference,
+    Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone
+);
 
 impl_unit_op!(Mul, mul, try_mul_unit);
 impl_unit_op!(Div, div, try_div_unit);
+
+/// `quantity + value`: the value shifted by the quantity, on the value's scale, as
+/// `value + quantity`. Delegates to [`ScaleValue::try_add`].
+///
+/// # Panics
+///
+/// Panics with the error message in the cases where that method returns an error.
+impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::Add<&ScaleValue<M>>
+    for &Quantity<M>
+{
+    type Output = ScaleValue<M>;
+
+    #[track_caller]
+    fn add(self, rhs: &ScaleValue<M>) -> Self::Output {
+        rhs.try_add(self).unwrap_or_else(|e| panic!("{e}"))
+    }
+}
+
+/// Delegates to the impl for a borrowed quantity and value; panics under the same conditions.
+impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::Add<ScaleValue<M>>
+    for Quantity<M>
+{
+    type Output = ScaleValue<M>;
+
+    #[track_caller]
+    fn add(self, rhs: ScaleValue<M>) -> Self::Output {
+        std::ops::Add::add(&self, &rhs)
+    }
+}
+
+/// Delegates to the impl for a borrowed quantity and value; panics under the same conditions.
+impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::Add<&ScaleValue<M>>
+    for Quantity<M>
+{
+    type Output = ScaleValue<M>;
+
+    #[track_caller]
+    fn add(self, rhs: &ScaleValue<M>) -> Self::Output {
+        std::ops::Add::add(&self, rhs)
+    }
+}
+
+/// Delegates to the impl for a borrowed quantity and value; panics under the same conditions.
+impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::Add<ScaleValue<M>>
+    for &Quantity<M>
+{
+    type Output = ScaleValue<M>;
+
+    #[track_caller]
+    fn add(self, rhs: ScaleValue<M>) -> Self::Output {
+        std::ops::Add::add(self, &rhs)
+    }
+}
 
 /// `self += rhs`: adds `rhs`, converted to `self`'s unit, in place. Delegates to
 /// [`Quantity::try_add`].
@@ -334,7 +440,7 @@ impl<M: std::ops::Neg<Output = M> + Clone> std::ops::Neg for Quantity<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{assert_close, test_registry, unit};
+    use crate::test_utils::{assert_close, scale, scales_registry, test_registry, unit};
 
     #[test]
     fn add_matches_try_method() {
@@ -556,6 +662,107 @@ mod tests {
             let ureg = test_registry();
             let reading = Quantity::new(20.0, unit(&ureg, "degC"));
             let _ = &reading * &delta(&ureg, "s");
+        }
+    }
+
+    mod scale_value {
+        use super::*;
+
+        #[test]
+        fn add_matches_try_method() {
+            let ureg = scales_registry();
+            let value = ScaleValue::new(1000.0, scale(&ureg, "aal"));
+            let height = Quantity::new(304.8, unit(&ureg, "m"));
+            let sum = value.try_add(&height).unwrap();
+            let sum_op = &value + &height;
+            assert_close(*sum_op.magnitude(), *sum.magnitude());
+            assert_eq!(sum_op.scale(), sum.scale());
+        }
+
+        #[test]
+        fn sub_matches_try_method() {
+            let ureg = scales_registry();
+            let value = ScaleValue::new(1000.0, scale(&ureg, "aal"));
+            let height = Quantity::new(304.8, unit(&ureg, "m"));
+            let lower = value.try_sub(&height).unwrap();
+            let lower_op = &value - &height;
+            assert_close(*lower_op.magnitude(), *lower.magnitude());
+            assert_eq!(lower_op.scale(), lower.scale());
+        }
+
+        #[test]
+        fn sub_of_two_values_matches_try_difference() {
+            let ureg = scales_registry();
+            let top = ScaleValue::new(554.8, scale(&ureg, "alt"));
+            let bottom = ScaleValue::new(0.0, scale(&ureg, "aal"));
+            let difference = top.try_difference(&bottom).unwrap();
+            let difference_op = &top - &bottom;
+            assert_close(*difference_op.magnitude(), *difference.magnitude());
+            assert_eq!(difference_op.unit(), difference.unit());
+        }
+
+        #[test]
+        fn a_quantity_plus_a_value_is_the_value_plus_the_quantity() {
+            let ureg = scales_registry();
+            let value = ScaleValue::new(1000.0, scale(&ureg, "aal"));
+            let height = Quantity::new(304.8, unit(&ureg, "m"));
+            let expected = &value + &height;
+            let sums = [
+                &height + &value,
+                height.clone() + value.clone(),
+                height.clone() + &value,
+                &height + value.clone(),
+            ];
+            for sum in sums {
+                assert_close(*sum.magnitude(), *expected.magnitude());
+                assert_eq!(sum.scale(), expected.scale());
+            }
+        }
+
+        #[test]
+        fn accepts_owned_and_borrowed_operands() {
+            let ureg = scales_registry();
+            let value = ScaleValue::new(1000.0, scale(&ureg, "aal"));
+            let height = Quantity::new(304.8, unit(&ureg, "m"));
+            let expected = &value + &height;
+            let sums = [
+                value.clone() + height.clone(),
+                value.clone() + &height,
+                &value + height.clone(),
+            ];
+            for sum in sums {
+                assert_close(*sum.magnitude(), *expected.magnitude());
+                assert_eq!(sum.scale(), expected.scale());
+            }
+
+            let other = ScaleValue::new(554.8, scale(&ureg, "alt"));
+            let expected = &value - &other;
+            let differences = [
+                value.clone() - other.clone(),
+                value.clone() - &other,
+                &value - other.clone(),
+            ];
+            for difference in differences {
+                assert_close(*difference.magnitude(), *expected.magnitude());
+                assert_eq!(difference.unit(), expected.unit());
+            }
+        }
+
+        #[test]
+        #[should_panic(expected = "cannot take a reading (`degC`) here")]
+        fn adding_a_reading_panics_with_the_error_message() {
+            let ureg = scales_registry();
+            let value = ScaleValue::new(1000.0, scale(&ureg, "alt"));
+            let _ = &value + &Quantity::new(20.0, unit(&ureg, "degC"));
+        }
+
+        #[test]
+        #[should_panic(expected = "cannot relate scales `pos` and `alt`")]
+        fn subtracting_unrelated_values_panics_with_the_error_message() {
+            let ureg = scales_registry();
+            let altitude = ScaleValue::new(1000.0, scale(&ureg, "alt"));
+            let position = ScaleValue::new(1000.0, scale(&ureg, "pos"));
+            let _ = &altitude - &position;
         }
     }
 }
