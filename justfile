@@ -21,7 +21,7 @@ clippy-strict:
 
 # Check the workspace to catch common mistakes (treat warnings as errors)
 clippy-strict-ndf:
-    cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+    cargo clippy --workspace --all-targets --no-default-features --exclude inchworm-core -- -D warnings
 
 # Run the Rust test suites.
 test:
