@@ -91,3 +91,12 @@ pub enum DimensionError {
     #[error("Buckingham pi requires at least one variable")]
     EmptyPiInput,
 }
+
+/// The value of `result`; panics with the error's message, reported at the caller's location.
+#[track_caller]
+pub(crate) fn unwrap_or_panic<T>(result: Result<T, DimensionError>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(e) => panic!("{e}"),
+    }
+}

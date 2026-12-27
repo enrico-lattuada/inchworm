@@ -53,3 +53,12 @@ pub enum QuantityError {
     #[error(transparent)]
     Unit(#[from] inchworm_units::UnitError),
 }
+
+/// The value of `result`; panics with the error's message, reported at the caller's location.
+#[track_caller]
+pub(crate) fn unwrap_or_panic<T>(result: Result<T, QuantityError>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(e) => panic!("{e}"),
+    }
+}

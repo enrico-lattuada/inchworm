@@ -583,3 +583,45 @@ pub(crate) fn build(ureg: &UnitRegistry, factors: &[(&str, Exp)]) -> DeltaUnit {
             unit.try_mul(&factor).unwrap()
         })
 }
+
+/// Where the panic of `operation` is reported, as a file and a line; panics if it does not
+/// panic.
+pub(crate) fn panic_location(operation: impl FnOnce()) -> (String, u32) {
+    use std::cell::RefCell;
+    use std::panic::{self, AssertUnwindSafe};
+    use std::sync::Once;
+
+    thread_local! {
+        static LOCATION: RefCell<Option<(String, u32)>> = const { RefCell::new(None) };
+    }
+    // The hook is the only place that sees a panic's location. It is shared by every test of
+    // the process, so it records per thread and then runs the hook it replaced.
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let previous = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            let location = info.location().map(|at| (at.file().to_owned(), at.line()));
+            LOCATION.with(|slot| *slot.borrow_mut() = location);
+            previous(info);
+        }));
+    });
+    let outcome = panic::catch_unwind(AssertUnwindSafe(operation));
+    assert!(outcome.is_err(), "the operation did not panic");
+    LOCATION
+        .with(|slot| slot.borrow_mut().take())
+        .expect("the panic has a location")
+}
+
+/// Asserts that `$operation` panics and that the panic is reported at the line of this call,
+/// which must hold the whole operation.
+macro_rules! assert_panics_at_this_line {
+    ($operation:expr) => {
+        assert_eq!(
+            $crate::test_utils::panic_location(|| {
+                let _ = $operation;
+            }),
+            (file!().to_owned(), line!())
+        )
+    };
+}
+pub(crate) use assert_panics_at_this_line;

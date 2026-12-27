@@ -9,6 +9,7 @@
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
+use crate::error::unwrap_or_panic;
 use crate::{
     DimRegistryId, DimensionError, Exp, Form, Signature,
     atom::{AtomKind, DimAtom},
@@ -260,7 +261,7 @@ impl Dimension {
     /// Panics with the error message if multiplying an atom's exponent by `e` overflows.
     #[track_caller]
     pub fn pow(&self, e: Exp) -> Self {
-        self.try_pow(e).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_pow(e))
     }
 
     /// Computes the reciprocal of `self` by raising it to the power of `-1`.
@@ -286,7 +287,7 @@ impl Dimension {
     /// Panics with the error message if negating an atom's exponent overflows.
     #[track_caller]
     pub fn recip(&self) -> Self {
-        self.try_recip().unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_recip())
     }
 }
 
@@ -332,7 +333,7 @@ impl std::ops::Mul for &Dimension {
     type Output = Dimension;
     #[track_caller]
     fn mul(self, rhs: &Dimension) -> Self::Output {
-        self.try_mul(rhs).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_mul(rhs))
     }
 }
 
@@ -373,7 +374,7 @@ impl std::ops::Div for &Dimension {
     type Output = Dimension;
     #[track_caller]
     fn div(self, rhs: &Dimension) -> Self::Output {
-        self.try_div(rhs).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_div(rhs))
     }
 }
 
@@ -1102,6 +1103,41 @@ mod tests {
         #[test]
         fn displays_dimensionless_as_one() {
             assert_eq!(Dimension::dimensionless().to_string(), "1");
+        }
+    }
+
+    mod panic_location {
+        use super::*;
+        use crate::test_utils::assert_panics_at_this_line;
+
+        fn dimension_with_exponent(num: i64) -> Dimension {
+            Dimension::new(DimensionData {
+                factors: Form::raw(vec![make_form_entry(0, (num, 1))]),
+                ..DimensionData::empty()
+            })
+        }
+
+        #[test]
+        fn operators_panic_at_the_callers_line() {
+            let a = dimension_with_exponent(i64::MAX);
+            let b = dimension_with_exponent(2);
+            let c = dimension_with_exponent(-2);
+            assert_panics_at_this_line!(&a * &b);
+            assert_panics_at_this_line!(a.clone() * b.clone());
+            assert_panics_at_this_line!(a.clone() * &b);
+            assert_panics_at_this_line!(&a * b.clone());
+            assert_panics_at_this_line!(&a / &c);
+            assert_panics_at_this_line!(a.clone() / c.clone());
+            assert_panics_at_this_line!(a.clone() / &c);
+            assert_panics_at_this_line!(&a / c.clone());
+        }
+
+        #[test]
+        fn methods_panic_at_the_callers_line() {
+            let a = dimension_with_exponent(i64::MAX);
+            let min = dimension_with_exponent(i64::MIN);
+            assert_panics_at_this_line!(a.pow(Exp::int(2)));
+            assert_panics_at_this_line!(min.recip());
         }
     }
 

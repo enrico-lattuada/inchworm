@@ -12,6 +12,7 @@ use crate::{
     atom::{AtomKind, UnitAtom},
     atom_ids::check_same_registry,
     converter::{Endpoint, converter_between},
+    error::unwrap_or_panic,
     factor::Factor,
 };
 
@@ -129,8 +130,9 @@ impl DeltaUnit {
     /// # Panics
     ///
     /// Panics with the error message if negating an atom's exponent overflows.
+    #[track_caller]
     pub fn recip(&self) -> Self {
-        self.try_recip().unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_recip())
     }
 
     /// Divides `self` by `rhs`.
@@ -165,8 +167,9 @@ impl DeltaUnit {
     /// # Panics
     ///
     /// Panics with the error message if multiplying an atom's exponent by `e` overflows.
+    #[track_caller]
     pub fn pow(&self, e: Exp) -> Self {
-        self.try_pow(e).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_pow(e))
     }
 }
 
@@ -198,7 +201,7 @@ impl std::ops::Mul for &DeltaUnit {
     type Output = DeltaUnit;
     #[track_caller]
     fn mul(self, rhs: &DeltaUnit) -> Self::Output {
-        self.try_mul(rhs).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_mul(rhs))
     }
 }
 
@@ -239,7 +242,7 @@ impl std::ops::Div for &DeltaUnit {
     type Output = DeltaUnit;
     #[track_caller]
     fn div(self, rhs: &DeltaUnit) -> Self::Output {
-        self.try_div(rhs).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_div(rhs))
     }
 }
 
@@ -917,6 +920,33 @@ mod tests {
             ));
             let converter = joule_per_rad.converter_to_with(&joule, &policy).unwrap();
             assert_close(converter.apply(1.0), 1.0);
+        }
+    }
+
+    mod panic_location {
+        use super::*;
+        use crate::test_utils::assert_panics_at_this_line;
+
+        #[test]
+        fn operators_panic_at_the_callers_line() {
+            let (m, s) = units_from_two_registries();
+            assert_panics_at_this_line!(&m * &s);
+            assert_panics_at_this_line!(m.clone() * s.clone());
+            assert_panics_at_this_line!(m.clone() * &s);
+            assert_panics_at_this_line!(&m * s.clone());
+            assert_panics_at_this_line!(&m / &s);
+            assert_panics_at_this_line!(m.clone() / s.clone());
+            assert_panics_at_this_line!(m.clone() / &s);
+            assert_panics_at_this_line!(&m / s.clone());
+        }
+
+        #[test]
+        fn methods_panic_at_the_callers_line() {
+            let m = m_and_s().m;
+            let huge = m.try_pow(Exp::int(i64::MAX)).unwrap();
+            let tiny = m.try_pow(Exp::int(i64::MIN)).unwrap();
+            assert_panics_at_this_line!(huge.pow(Exp::int(2)));
+            assert_panics_at_this_line!(tiny.recip());
         }
     }
 

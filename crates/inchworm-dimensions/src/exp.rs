@@ -7,7 +7,7 @@
 //! or [`DimensionError::ZeroDenominator`](crate::DimensionError::ZeroDenominator),
 //! and operators (`+ - *`, unary `-`) that panic on overflow instead of wrapping.
 
-use crate::error::DimensionError;
+use crate::error::{DimensionError, unwrap_or_panic};
 
 /// A rational exponent, always stored in lowest terms with `den > 0`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -219,7 +219,7 @@ impl std::ops::Add for Exp {
     type Output = Exp;
     #[track_caller]
     fn add(self, rhs: Self) -> Self::Output {
-        self.try_add(rhs).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_add(rhs))
     }
 }
 
@@ -232,7 +232,7 @@ impl std::ops::Sub for Exp {
     type Output = Exp;
     #[track_caller]
     fn sub(self, rhs: Self) -> Self::Output {
-        self.try_sub(rhs).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_sub(rhs))
     }
 }
 
@@ -245,7 +245,7 @@ impl std::ops::Mul for Exp {
     type Output = Exp;
     #[track_caller]
     fn mul(self, rhs: Self) -> Self::Output {
-        self.try_mul(rhs).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_mul(rhs))
     }
 }
 
@@ -258,7 +258,7 @@ impl std::ops::Neg for Exp {
     type Output = Exp;
     #[track_caller]
     fn neg(self) -> Self::Output {
-        self.try_neg().unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_neg())
     }
 }
 
@@ -626,6 +626,20 @@ mod tests {
         #[should_panic(expected = "exponent arithmetic overflow")]
         fn neg_panics_on_overflow() {
             let _ = -Exp::int(i64::MIN);
+        }
+    }
+
+    mod panic_location {
+        use super::*;
+        use crate::test_utils::assert_panics_at_this_line;
+
+        #[test]
+        fn operators_panic_at_the_callers_line() {
+            let (max, min) = (Exp::int(i64::MAX), Exp::int(i64::MIN));
+            assert_panics_at_this_line!(max + Exp::int(1));
+            assert_panics_at_this_line!(min - Exp::int(1));
+            assert_panics_at_this_line!(max * Exp::int(2));
+            assert_panics_at_this_line!(-min);
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Operators for quantities and scale values: each delegates to a `try_` method of
 //! [`Quantity`] or [`ScaleValue`] and panics with its error message.
 
-use crate::{Magnitude, Quantity, ScaleValue};
+use crate::{Magnitude, Quantity, ScaleValue, error::unwrap_or_panic};
 use inchworm_units::DeltaUnit;
 
 /// Implements `$trait` for the four owned/borrowed combinations of a `$lhs` and a `$rhs`
@@ -18,7 +18,7 @@ macro_rules! impl_binary_op {
             type Output = $output<M>;
             #[track_caller]
             fn $method(self, rhs: &$rhs<M>) -> Self::Output {
-                self.$try_method(rhs).unwrap_or_else(|e| panic!("{e}"))
+                unwrap_or_panic(self.$try_method(rhs))
             }
         }
 
@@ -63,7 +63,7 @@ macro_rules! impl_unit_op {
             type Output = Quantity<M>;
             #[track_caller]
             fn $method(self, rhs: &DeltaUnit) -> Self::Output {
-                self.$try_method(rhs).unwrap_or_else(|e| panic!("{e}"))
+                unwrap_or_panic(self.$try_method(rhs))
             }
         }
 
@@ -179,7 +179,7 @@ impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::Add
 
     #[track_caller]
     fn add(self, rhs: &ScaleValue<M>) -> Self::Output {
-        rhs.try_add(self).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(rhs.try_add(self))
     }
 }
 
@@ -230,7 +230,7 @@ impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::Add
 {
     #[track_caller]
     fn add_assign(&mut self, rhs: Quantity<M>) {
-        *self = self.try_add(&rhs).unwrap_or_else(|e| panic!("{e}"));
+        *self = unwrap_or_panic(self.try_add(&rhs));
     }
 }
 
@@ -241,7 +241,7 @@ impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::Add
 {
     #[track_caller]
     fn add_assign(&mut self, rhs: &Quantity<M>) {
-        *self = self.try_add(rhs).unwrap_or_else(|e| panic!("{e}"));
+        *self = unwrap_or_panic(self.try_add(rhs));
     }
 }
 
@@ -256,7 +256,7 @@ impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> std::ops::Sub
 {
     #[track_caller]
     fn sub_assign(&mut self, rhs: Quantity<M>) {
-        *self = self.try_sub(&rhs).unwrap_or_else(|e| panic!("{e}"));
+        *self = unwrap_or_panic(self.try_sub(&rhs));
     }
 }
 
@@ -267,7 +267,7 @@ impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> std::ops::Sub
 {
     #[track_caller]
     fn sub_assign(&mut self, rhs: &Quantity<M>) {
-        *self = self.try_sub(rhs).unwrap_or_else(|e| panic!("{e}"));
+        *self = unwrap_or_panic(self.try_sub(rhs));
     }
 }
 
@@ -284,7 +284,7 @@ impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::Add
 {
     #[track_caller]
     fn add_assign(&mut self, rhs: Self) {
-        *self = self.try_add(&rhs).unwrap_or_else(|e| panic!("{e}"));
+        *self = unwrap_or_panic(self.try_add(&rhs));
     }
 }
 
@@ -295,7 +295,7 @@ impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::Add
 {
     #[track_caller]
     fn add_assign(&mut self, rhs: &Quantity<M>) {
-        *self = self.try_add(rhs).unwrap_or_else(|e| panic!("{e}"));
+        *self = unwrap_or_panic(self.try_add(rhs));
     }
 }
 
@@ -312,7 +312,7 @@ impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> std::ops::Sub
 {
     #[track_caller]
     fn sub_assign(&mut self, rhs: Self) {
-        *self = self.try_sub(&rhs).unwrap_or_else(|e| panic!("{e}"));
+        *self = unwrap_or_panic(self.try_sub(&rhs));
     }
 }
 
@@ -323,7 +323,7 @@ impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> std::ops::Sub
 {
     #[track_caller]
     fn sub_assign(&mut self, rhs: &Self) {
-        *self = self.try_sub(rhs).unwrap_or_else(|e| panic!("{e}"));
+        *self = unwrap_or_panic(self.try_sub(rhs));
     }
 }
 
@@ -336,7 +336,7 @@ impl<M: std::ops::Mul<f64, Output = M> + Clone> std::ops::Mul<f64> for Quantity<
     type Output = Quantity<M>;
     #[track_caller]
     fn mul(self, rhs: f64) -> Self::Output {
-        self.try_mul_scalar(rhs).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_mul_scalar(rhs))
     }
 }
 
@@ -349,7 +349,7 @@ impl<M: std::ops::Mul<f64, Output = M> + Clone> std::ops::Mul<f64> for &Quantity
     type Output = Quantity<M>;
     #[track_caller]
     fn mul(self, rhs: f64) -> Self::Output {
-        self.try_mul_scalar(rhs).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_mul_scalar(rhs))
     }
 }
 
@@ -361,7 +361,7 @@ impl<M: std::ops::Mul<f64, Output = M> + Clone> std::ops::Mul<f64> for &Quantity
 impl<M: std::ops::Mul<f64, Output = M> + Clone> std::ops::MulAssign<f64> for Quantity<M> {
     #[track_caller]
     fn mul_assign(&mut self, rhs: f64) {
-        *self = self.try_mul_scalar(rhs).unwrap_or_else(|e| panic!("{e}"));
+        *self = unwrap_or_panic(self.try_mul_scalar(rhs));
     }
 }
 
@@ -378,7 +378,7 @@ where
     type Output = Quantity<M>;
     #[track_caller]
     fn div(self, rhs: Quantity<M>) -> Self::Output {
-        rhs.try_scalar_div(self).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(rhs.try_scalar_div(self))
     }
 }
 
@@ -395,7 +395,7 @@ where
     type Output = Quantity<M>;
     #[track_caller]
     fn div(self, rhs: &Quantity<M>) -> Self::Output {
-        rhs.try_scalar_div(self).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(rhs.try_scalar_div(self))
     }
 }
 
@@ -408,7 +408,7 @@ impl<M: std::ops::Mul<f64, Output = M> + Clone> std::ops::Mul<Quantity<M>> for f
     type Output = Quantity<M>;
     #[track_caller]
     fn mul(self, rhs: Quantity<M>) -> Self::Output {
-        rhs.try_mul_scalar(self).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(rhs.try_mul_scalar(self))
     }
 }
 
@@ -421,7 +421,7 @@ impl<M: std::ops::Mul<f64, Output = M> + Clone> std::ops::Mul<&Quantity<M>> for 
     type Output = Quantity<M>;
     #[track_caller]
     fn mul(self, rhs: &Quantity<M>) -> Self::Output {
-        rhs.try_mul_scalar(self).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(rhs.try_mul_scalar(self))
     }
 }
 
@@ -434,7 +434,7 @@ impl<M: std::ops::Div<f64, Output = M> + Clone> std::ops::Div<f64> for Quantity<
     type Output = Quantity<M>;
     #[track_caller]
     fn div(self, rhs: f64) -> Self::Output {
-        self.try_div_scalar(rhs).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_div_scalar(rhs))
     }
 }
 
@@ -447,7 +447,7 @@ impl<M: std::ops::Div<f64, Output = M> + Clone> std::ops::Div<f64> for &Quantity
     type Output = Quantity<M>;
     #[track_caller]
     fn div(self, rhs: f64) -> Self::Output {
-        self.try_div_scalar(rhs).unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_div_scalar(rhs))
     }
 }
 
@@ -459,7 +459,7 @@ impl<M: std::ops::Div<f64, Output = M> + Clone> std::ops::Div<f64> for &Quantity
 impl<M: std::ops::Div<f64, Output = M> + Clone> std::ops::DivAssign<f64> for Quantity<M> {
     #[track_caller]
     fn div_assign(&mut self, rhs: f64) {
-        *self = self.try_div_scalar(rhs).unwrap_or_else(|e| panic!("{e}"));
+        *self = unwrap_or_panic(self.try_div_scalar(rhs));
     }
 }
 
@@ -472,7 +472,7 @@ impl<M: std::ops::Neg<Output = M> + Clone> std::ops::Neg for &Quantity<M> {
     type Output = Quantity<M>;
     #[track_caller]
     fn neg(self) -> Self::Output {
-        self.try_neg().unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_neg())
     }
 }
 
@@ -485,7 +485,7 @@ impl<M: std::ops::Neg<Output = M> + Clone> std::ops::Neg for Quantity<M> {
     type Output = Quantity<M>;
     #[track_caller]
     fn neg(self) -> Self::Output {
-        self.try_neg().unwrap_or_else(|e| panic!("{e}"))
+        unwrap_or_panic(self.try_neg())
     }
 }
 
@@ -853,6 +853,81 @@ mod tests {
             let ureg = scales_registry();
             let mut value = ScaleValue::new(1000.0, scale(&ureg, "alt"));
             value += Quantity::new(20.0, unit(&ureg, "degC"));
+        }
+    }
+
+    mod panic_location {
+        use super::*;
+        use crate::test_utils::assert_panics_at_this_line;
+        use inchworm_units::Unit;
+
+        #[test]
+        fn quantity_operators_panic_at_the_callers_line() {
+            let ureg = test_registry();
+            let (m, s) = (
+                Quantity::new(1.0, unit(&ureg, "m")),
+                Quantity::new(1.0, unit(&ureg, "s")),
+            );
+            let t = Quantity::new(20.0, unit(&ureg, "degC"));
+            let Unit::Delta(second) = unit(&ureg, "s") else {
+                panic!("s is not a delta unit")
+            };
+            assert_panics_at_this_line!(&m + &s);
+            assert_panics_at_this_line!(m.clone() + s.clone());
+            assert_panics_at_this_line!(m.clone() + &s);
+            assert_panics_at_this_line!(&m + s.clone());
+            assert_panics_at_this_line!(&m - &s);
+            assert_panics_at_this_line!(&t * &m);
+            assert_panics_at_this_line!(&t / &m);
+            assert_panics_at_this_line!(&t * &second);
+            assert_panics_at_this_line!(t.clone() * &second);
+            assert_panics_at_this_line!(&t * second.clone());
+            assert_panics_at_this_line!(t.clone() / second.clone());
+            assert_panics_at_this_line!(&t * 2.0);
+            assert_panics_at_this_line!(t.clone() * 2.0);
+            assert_panics_at_this_line!(2.0 * &t);
+            assert_panics_at_this_line!(2.0 * t.clone());
+            assert_panics_at_this_line!(&t / 2.0);
+            assert_panics_at_this_line!(t.clone() / 2.0);
+            assert_panics_at_this_line!(2.0 / &t);
+            assert_panics_at_this_line!(2.0 / t.clone());
+            assert_panics_at_this_line!(-&t);
+            assert_panics_at_this_line!(-t.clone());
+        }
+
+        #[test]
+        fn quantity_assignments_panic_at_the_callers_line() {
+            let ureg = test_registry();
+            let s = Quantity::new(1.0, unit(&ureg, "s"));
+            let mut m = Quantity::new(1.0, unit(&ureg, "m"));
+            let mut t = Quantity::new(20.0, unit(&ureg, "degC"));
+            assert_panics_at_this_line!(m += s.clone());
+            assert_panics_at_this_line!(m += &s);
+            assert_panics_at_this_line!(m -= s.clone());
+            assert_panics_at_this_line!(m -= &s);
+            assert_panics_at_this_line!(t *= 2.0);
+            assert_panics_at_this_line!(t /= 2.0);
+        }
+
+        #[test]
+        fn scale_value_operators_panic_at_the_callers_line() {
+            let ureg = scales_registry();
+            let s = Quantity::new(1.0, unit(&ureg, "s"));
+            let mut alt = ScaleValue::new(1.0, scale(&ureg, "alt"));
+            let pos = ScaleValue::new(1.0, scale(&ureg, "pos"));
+            assert_panics_at_this_line!(&alt + &s);
+            assert_panics_at_this_line!(alt.clone() + s.clone());
+            assert_panics_at_this_line!(&alt - &s);
+            assert_panics_at_this_line!(&alt - &pos);
+            assert_panics_at_this_line!(alt.clone() - pos.clone());
+            assert_panics_at_this_line!(&s + &alt);
+            assert_panics_at_this_line!(s.clone() + alt.clone());
+            assert_panics_at_this_line!(s.clone() + &alt);
+            assert_panics_at_this_line!(&s + alt.clone());
+            assert_panics_at_this_line!(alt += s.clone());
+            assert_panics_at_this_line!(alt += &s);
+            assert_panics_at_this_line!(alt -= s.clone());
+            assert_panics_at_this_line!(alt -= &s);
         }
     }
 }
