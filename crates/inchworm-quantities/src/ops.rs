@@ -219,6 +219,58 @@ impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::Add
     }
 }
 
+/// `self += rhs`: adds `rhs`, converted to the scale's unit, in place. The value stays on its
+/// scale. Delegates to [`ScaleValue::try_add`].
+///
+/// # Panics
+///
+/// Panics with the error message in the cases where that method returns an error.
+impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::AddAssign<Quantity<M>>
+    for ScaleValue<M>
+{
+    #[track_caller]
+    fn add_assign(&mut self, rhs: Quantity<M>) {
+        *self = self.try_add(&rhs).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// As `self += rhs` with an owned `rhs`, without consuming it. Delegates to
+/// [`ScaleValue::try_add`]; panics under the same conditions.
+impl<M: Magnitude<Output = M> + std::ops::Add<Output = M> + Clone> std::ops::AddAssign<&Quantity<M>>
+    for ScaleValue<M>
+{
+    #[track_caller]
+    fn add_assign(&mut self, rhs: &Quantity<M>) {
+        *self = self.try_add(rhs).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// `self -= rhs`: subtracts `rhs`, converted to the scale's unit, in place. The value stays on
+/// its scale. Delegates to [`ScaleValue::try_sub`].
+///
+/// # Panics
+///
+/// Panics with the error message in the cases where that method returns an error.
+impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> std::ops::SubAssign<Quantity<M>>
+    for ScaleValue<M>
+{
+    #[track_caller]
+    fn sub_assign(&mut self, rhs: Quantity<M>) {
+        *self = self.try_sub(&rhs).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// As `self -= rhs` with an owned `rhs`, without consuming it. Delegates to
+/// [`ScaleValue::try_sub`]; panics under the same conditions.
+impl<M: Magnitude<Output = M> + std::ops::Sub<Output = M> + Clone> std::ops::SubAssign<&Quantity<M>>
+    for ScaleValue<M>
+{
+    #[track_caller]
+    fn sub_assign(&mut self, rhs: &Quantity<M>) {
+        *self = self.try_sub(rhs).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
 /// `self += rhs`: adds `rhs`, converted to `self`'s unit, in place. Delegates to
 /// [`Quantity::try_add`].
 ///
@@ -763,6 +815,44 @@ mod tests {
             let altitude = ScaleValue::new(1000.0, scale(&ureg, "alt"));
             let position = ScaleValue::new(1000.0, scale(&ureg, "pos"));
             let _ = &altitude - &position;
+        }
+
+        #[test]
+        fn add_assign_matches_add() {
+            let ureg = scales_registry();
+            let height = Quantity::new(304.8, unit(&ureg, "m"));
+            let mut owned = ScaleValue::new(1000.0, scale(&ureg, "aal"));
+            let mut borrowed = owned.clone();
+            let expected = &owned + &height;
+            owned += height.clone();
+            borrowed += &height;
+            for sum in [owned, borrowed] {
+                assert_close(*sum.magnitude(), *expected.magnitude());
+                assert_eq!(sum.scale(), expected.scale());
+            }
+        }
+
+        #[test]
+        fn sub_assign_matches_sub() {
+            let ureg = scales_registry();
+            let height = Quantity::new(304.8, unit(&ureg, "m"));
+            let mut owned = ScaleValue::new(1000.0, scale(&ureg, "aal"));
+            let mut borrowed = owned.clone();
+            let expected = &owned - &height;
+            owned -= height.clone();
+            borrowed -= &height;
+            for lower in [owned, borrowed] {
+                assert_close(*lower.magnitude(), *expected.magnitude());
+                assert_eq!(lower.scale(), expected.scale());
+            }
+        }
+
+        #[test]
+        #[should_panic(expected = "cannot take a reading (`degC`) here")]
+        fn add_assigning_a_reading_panics_with_the_error_message() {
+            let ureg = scales_registry();
+            let mut value = ScaleValue::new(1000.0, scale(&ureg, "alt"));
+            value += Quantity::new(20.0, unit(&ureg, "degC"));
         }
     }
 }

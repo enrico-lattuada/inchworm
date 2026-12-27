@@ -25,13 +25,18 @@ use crate::{Magnitude, Quantity, QuantityError};
 ///
 /// # Arithmetic
 ///
-/// A quantity can be added to a value or subtracted from it, which gives a value on the same
-/// scale. Two values on related scales can be subtracted, which gives a quantity.
+/// A quantity can be added to a value or subtracted from it, also in place (`+=`, `-=`), which
+/// gives a value on the same scale. Two values on related scales can be subtracted, which gives
+/// a quantity.
 ///
 /// ```
 /// # use inchworm_quantities::{Quantity, ScaleValue};
 /// fn climb(altitude: ScaleValue<f64>, height: Quantity<f64>) -> ScaleValue<f64> {
 ///     altitude + height
+/// }
+///
+/// fn descend(altitude: &mut ScaleValue<f64>, height: Quantity<f64>) {
+///     *altitude -= height;
 /// }
 ///
 /// fn height_between(top: ScaleValue<f64>, bottom: ScaleValue<f64>) -> Quantity<f64> {
@@ -54,6 +59,15 @@ use crate::{Magnitude, Quantity, QuantityError};
 /// # use inchworm_quantities::{Quantity, ScaleValue};
 /// fn below(height: Quantity<f64>, altitude: ScaleValue<f64>) {
 ///     let _ = height - altitude;
+/// }
+/// ```
+///
+/// A value cannot be subtracted from a value in place, since the result is a quantity:
+///
+/// ```compile_fail
+/// # use inchworm_quantities::ScaleValue;
+/// fn lower(top: &mut ScaleValue<f64>, bottom: ScaleValue<f64>) {
+///     *top -= bottom;
 /// }
 /// ```
 ///
