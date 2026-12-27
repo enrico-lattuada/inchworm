@@ -5,6 +5,7 @@ from importlib.metadata import version
 from inchworm_core import __version__ as _core_version
 from inchworm_core.units import (
     Converter,
+    Scale,
     System,
     Unit,
     UnitError,
@@ -25,6 +26,7 @@ if __version__ != _core_version:
 
 __all__ = [
     "Converter",
+    "Scale",
     "System",
     "Unit",
     "UnitError",

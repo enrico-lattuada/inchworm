@@ -7,7 +7,8 @@ use std::{
 
 use inchworm_dimensions::{CompatPolicy, Exp};
 use inchworm_units::{
-    BaseDef, Converter, DeltaUnit, DerivedDef, PointDef, System, Unit, UnitError, UnitRegistry,
+    BaseDef, Converter, DeltaUnit, DerivedDef, PointDef, Scale, ScaleDef, System, Unit, UnitError,
+    UnitRegistry,
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 
@@ -159,6 +160,92 @@ fn unpickle_unit(
             "cannot unpickle the unit `{text}`: {err}; {registries}"
         ))
     })
+}
+
+/// A scale: a unit and the position of its zero, such as altitude above sea level in metres.
+/// Made by a `UnitRegistry`. A scale is either a root, with a zero of its own, or it places its
+/// zero on a `reference` scale, at the value `zero`.
+#[pyclass(name = "Scale", module = "inchworm_units", frozen, eq, hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct PyScale(pub Scale);
+
+#[pymethods]
+impl PyScale {
+    /// The scale's name.
+    #[getter]
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    /// The scale's symbol.
+    #[getter]
+    fn symbol(&self) -> &str {
+        self.0.symbol()
+    }
+
+    /// The unit of a difference between two values on this scale.
+    #[getter]
+    fn unit(&self) -> PyUnit {
+        PyUnit(Unit::Delta(self.0.unit().clone()))
+    }
+
+    /// The dimension of the scale's unit.
+    #[getter]
+    fn dimension(&self) -> PyDimension {
+        PyDimension(self.0.dimension().clone())
+    }
+
+    /// The scale this one places its zero on; `None` for a root.
+    #[getter]
+    fn reference(&self) -> Option<PyScale> {
+        self.0.reference().map(PyScale)
+    }
+
+    /// The value on the `reference` scale, in the reference's unit, at this scale's zero; `None`
+    /// for a root.
+    #[getter]
+    fn zero(&self) -> Option<f64> {
+        self.0.zero()
+    }
+
+    /// Whether this scale has a zero of its own, placed on no other scale.
+    #[getter]
+    fn is_root(&self) -> bool {
+        self.0.is_root()
+    }
+
+    /// Whether the two scales place their zeros, directly or through other scales, on the same
+    /// root, so that where one zero lies relative to the other is known.
+    fn is_related_to(&self, other: &Self) -> bool {
+        self.0.is_related_to(&other.0)
+    }
+
+    /// The converter from a value on this scale to the value of the same position on `target`.
+    /// Fails if the two scales are not related, whatever their units.
+    fn converter_to(&self, target: &Self) -> PyResult<PyConverter> {
+        self.0
+            .converter_to(&target.0)
+            .map(PyConverter)
+            .map_err(to_py)
+    }
+
+    fn __str__(&self) -> String {
+        self.0.to_string()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Scale('{}')", self.0)
+    }
+
+    /// `self`: a scale is immutable, so a copy can be the same object.
+    fn __copy__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    /// `self`: a scale is immutable, so a deep copy can be the same object.
+    fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
+        slf
+    }
 }
 
 /// A conversion from one unit to another, made by `Unit.converter_to`.
@@ -362,6 +449,53 @@ impl PyUnitRegistry {
             .map_err(to_py)
     }
 
+    /// Adds a scale measured in `unit` and returns it. With `reference` and `zero`, its zero is
+    /// at the value `zero` on `reference`, in the reference's unit (height above an airfield in
+    /// `ft`, on altitude in `m` at `250`); with neither, it is a root, with a zero of its own.
+    #[pyo3(
+        signature = (name, symbol, unit, *, reference = None, zero = None, aliases = Vec::new()),
+        text_signature = "($self, name, symbol, unit, *, reference=None, zero=None, aliases=())"
+    )]
+    fn add_scale(
+        &mut self,
+        name: &str,
+        symbol: &str,
+        unit: &PyUnit,
+        reference: Option<&PyScale>,
+        zero: Option<f64>,
+        aliases: Vec<String>,
+    ) -> PyResult<PyScale> {
+        let unit = delta(unit, "UnitRegistry.add_scale")?;
+        let def = match (reference, zero) {
+            (None, None) => ScaleDef::root(name, symbol, unit),
+            (Some(reference), Some(zero)) => ScaleDef::new(name, symbol, unit, &reference.0, zero),
+            (Some(_), None) => {
+                return Err(PyUnitError::new_err(format!(
+                    "scale `{name}` has a `reference` and no `zero`: give both, or neither for a root"
+                )));
+            }
+            (None, Some(_)) => {
+                return Err(PyUnitError::new_err(format!(
+                    "scale `{name}` has a `zero` and no `reference`: give both, or neither for a root"
+                )));
+            }
+        };
+        let def = aliases.iter().fold(def, |def, alias| def.alias(alias));
+        self.0.add_scale(def).map(PyScale).map_err(to_py)
+    }
+
+    /// The scale with this name, symbol, or alias, or `None`. Looks among scales only: a unit
+    /// is never returned.
+    fn scale(&self, ident: &str) -> Option<PyScale> {
+        self.0.scale(ident).map(PyScale)
+    }
+
+    /// The scale `name` names, by its name, symbol, or an alias. Fails for a unit or a unit
+    /// expression, saying that it is a unit, and for any other text.
+    fn parse_scale(&self, name: &str) -> PyResult<PyScale> {
+        self.0.parse_scale(name).map(PyScale).map_err(to_py)
+    }
+
     /// Removes the unit registered as `ident` (its name, symbol or an alias) and returns it, or
     /// `None` if there is none. Units obtained earlier keep working. Fails if units or systems
     /// depend on it.
@@ -369,6 +503,16 @@ impl PyUnitRegistry {
         self.0
             .remove(ident)
             .map(|unit| unit.map(PyUnit))
+            .map_err(to_py)
+    }
+
+    /// Removes the scale registered as `ident` (its name, symbol or an alias) and returns it, or
+    /// `None` if there is none. Scales obtained earlier keep working. Fails if other scales are
+    /// placed on it.
+    fn remove_scale(&mut self, ident: &str) -> PyResult<Option<PyScale>> {
+        self.0
+            .remove_scale(ident)
+            .map(|scale| scale.map(PyScale))
             .map_err(to_py)
     }
 
@@ -554,6 +698,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(function)?;
     }
     m.add_class::<PyUnit>()?;
+    m.add_class::<PyScale>()?;
     m.add_class::<PyConverter>()?;
     m.add_class::<PySystem>()?;
     m.add_class::<PyUnitRegistry>()?;
