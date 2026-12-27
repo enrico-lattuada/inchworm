@@ -8,6 +8,7 @@ from inchworm_core import __version__ as _core_version
 from inchworm_core.quantities import (
     Quantity,
     QuantityError,
+    ScaleValue,
     _scope_policy,
     global_policy,
     set_global_policy,
@@ -21,6 +22,7 @@ from inchworm_dimensions import (
 )
 from inchworm_units import (
     Converter,
+    Scale,
     System,
     Unit,
     UnitError,
@@ -45,6 +47,8 @@ __all__ = [
     "DimensionRegistry",
     "Quantity",
     "QuantityError",
+    "Scale",
+    "ScaleValue",
     "System",
     "Unit",
     "UnitError",

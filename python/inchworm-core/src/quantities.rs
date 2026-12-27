@@ -5,6 +5,7 @@ mod convert;
 mod exponent;
 mod lazy;
 mod numpy;
+mod scale_value;
 
 use std::cmp::Ordering;
 
@@ -23,6 +24,7 @@ use pyo3::{
 
 use crate::{
     dimensions::PyCompatPolicy,
+    quantities::scale_value::PyScaleValue,
     units::{PySystem, PyUnit, PyUnitRegistry, UnitLike, get_default_registry},
 };
 
@@ -166,6 +168,13 @@ impl Value {
             return Err(PyTypeError::new_err(
                 "a magnitude cannot be a quantity; use q.to(unit) to change its unit, or \
                 q.magnitude for its value",
+            ));
+        }
+        if value.is_instance_of::<PyScaleValue>() {
+            return Err(PyTypeError::new_err(
+                "a magnitude cannot be a value on a scale; use value.to(scale) to read it on \
+                another scale, value.since_scale_zero() for the quantity from the zero of its \
+                scale, or value.magnitude for its number",
             ));
         }
         if holds_quantities(value)? {
@@ -984,6 +993,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(function)?;
     }
     m.add_class::<PyQuantity>()?;
+    m.add_class::<PyScaleValue>()?;
     m.add("_numpy_ufuncs", numpy::ufunc::support())?;
     m.add("_numpy_functions", numpy::function::supported())?;
     m.add("QuantityError", m.py().get_type::<PyQuantityError>())?;

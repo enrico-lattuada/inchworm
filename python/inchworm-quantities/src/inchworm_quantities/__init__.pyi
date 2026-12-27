@@ -1,6 +1,6 @@
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
-from typing import Any, Literal, Protocol, Self, final
+from typing import Any, ClassVar, Literal, Protocol, Self, final
 
 from inchworm_dimensions import (
     CompatPolicy,
@@ -11,6 +11,7 @@ from inchworm_dimensions import (
 )
 from inchworm_units import (
     Converter,
+    Scale,
     System,
     Unit,
     UnitError,
@@ -28,6 +29,8 @@ __all__ = [
     "DimensionRegistry",
     "Quantity",
     "QuantityError",
+    "Scale",
+    "ScaleValue",
     "System",
     "Unit",
     "UnitError",
@@ -96,6 +99,24 @@ class Quantity:
     def __format__(self, spec: str, /) -> str: ...
     def __array_ufunc__(self, ufunc: Any, method: str, *inputs: Any, **kwargs: Any) -> Any: ...
     def __array_function__(self, func: Any, types: Any, args: Any, kwargs: Any) -> Any: ...
+    def __copy__(self) -> Self: ...
+    def __deepcopy__(self, memo: dict[int, object], /) -> Self: ...
+
+@final
+class ScaleValue:
+    __array_ufunc__: ClassVar[None]
+    def __new__(cls, magnitude: _Magnitude, scale: Scale | str) -> ScaleValue: ...
+    @staticmethod
+    def parse(text: str, *, registry: UnitRegistry | None = None) -> ScaleValue: ...
+    @property
+    def magnitude(self) -> Any: ...
+    @property
+    def scale(self) -> Scale: ...
+    def to(self, scale: Scale | str) -> ScaleValue: ...
+    @staticmethod
+    def from_scale_zero(quantity: Quantity, scale: Scale | str) -> ScaleValue: ...
+    def since_scale_zero(self) -> Quantity: ...
+    def __format__(self, spec: str, /) -> str: ...
     def __copy__(self) -> Self: ...
     def __deepcopy__(self, memo: dict[int, object], /) -> Self: ...
 

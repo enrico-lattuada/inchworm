@@ -144,6 +144,7 @@ def test_reexports_the_lower_packages():
     assert inchworm_quantities.Dimension is inchworm_dimensions.Dimension
     assert inchworm_quantities.CompatPolicy is inchworm_dimensions.CompatPolicy
     assert inchworm_quantities.System is inchworm_units.System
+    assert inchworm_quantities.Scale is inchworm_units.Scale
 
 
 def test_types_report_the_public_package():

@@ -685,6 +685,27 @@ impl UnitLike<'_> {
     }
 }
 
+/// A scale, or the name of one in the default registry (`"alt"`).
+#[derive(FromPyObject)]
+pub(crate) enum ScaleLike<'py> {
+    Scale(PyRef<'py, PyScale>),
+    Name(String),
+}
+
+impl ScaleLike<'_> {
+    /// The scale, reading a name in the default registry.
+    pub(crate) fn resolve(self, py: Python<'_>) -> PyResult<Scale> {
+        match self {
+            Self::Scale(scale) => Ok(scale.0.clone()),
+            Self::Name(name) => get_default_registry(py)?
+                .borrow(py)
+                .0
+                .parse_scale(&name)
+                .map_err(to_py),
+        }
+    }
+}
+
 /// Fills the `inchworm_core.units` submodule.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     for function in [
