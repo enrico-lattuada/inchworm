@@ -8,10 +8,13 @@ use pyo3::{
     basic::CompareOp,
     exceptions::PyTypeError,
     prelude::*,
-    types::{PyBool, PyFloat, PyIterator, PyTuple, PyType},
+    types::{PyBool, PyFloat, PyIterator, PyType},
 };
 
-use super::{Inner as QuantityInner, PyQuantity, Value, axes, lazy::Lazy, to_py};
+use super::{
+    Inner as QuantityInner, PyQuantity, Value, axes, elements, lazy::Lazy, order, shape, size,
+    to_py,
+};
 use crate::units::{PyScale, PyUnitRegistry, ScaleLike, get_default_registry};
 
 /// A value on a scale by its magnitude: a float, computed in Rust, or any other Python value (an
@@ -144,27 +147,13 @@ impl PyScaleValue {
             return Ok(None);
         };
         let (a, b) = self.both(py, other, &a, &b)?;
-        Ok(if a.lt(&b)? {
-            Some(Ordering::Less)
-        } else if a.eq(&b)? {
-            Some(Ordering::Equal)
-        } else if a.gt(&b)? {
-            Some(Ordering::Greater)
-        } else {
-            None
-        })
+        order(&a, &b)
     }
 
     /// The magnitude, if it has an axis to take elements from; else a `TypeError` saying the
     /// value `what` (`"has no len()"`).
     fn elements<'py>(&self, py: Python<'py>, what: &str) -> PyResult<Bound<'py, PyAny>> {
-        let magnitude = self.magnitude_py(py);
-        if axes(&magnitude)? == 0 {
-            return Err(PyTypeError::new_err(format!(
-                "a value on a scale with a scalar magnitude {what}"
-            )));
-        }
-        Ok(magnitude)
+        elements(self.magnitude_py(py), "a value on a scale", what)
     }
 }
 
@@ -211,10 +200,7 @@ impl PyScaleValue {
     /// The shape of the magnitude: `()` for a number.
     #[getter]
     fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        match self.magnitude_py(py).getattr_opt("shape")? {
-            Some(shape) => Ok(shape),
-            None => Ok(PyTuple::empty(py).into_any()),
-        }
+        shape(&self.magnitude_py(py))
     }
 
     /// The number of axes of the magnitude: 0 for a number.
@@ -226,10 +212,7 @@ impl PyScaleValue {
     /// The number of elements of the magnitude: 1 for a number.
     #[getter]
     fn size(&self, py: Python<'_>) -> PyResult<usize> {
-        match self.magnitude_py(py).getattr_opt("size")? {
-            Some(size) => size.extract(),
-            None => Ok(1),
-        }
+        size(&self.magnitude_py(py))
     }
 
     /// The length of the magnitude's first axis.

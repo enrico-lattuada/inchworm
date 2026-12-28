@@ -77,6 +77,51 @@ fn axes(magnitude: &Bound<'_, PyAny>) -> PyResult<usize> {
     }
 }
 
+/// The shape of `magnitude` (NumPy's `shape`): `()` for a number, which has no `shape`.
+fn shape<'py>(magnitude: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    match magnitude.getattr_opt("shape")? {
+        Some(shape) => Ok(shape),
+        None => Ok(PyTuple::empty(magnitude.py()).into_any()),
+    }
+}
+
+/// The number of elements of `magnitude` (NumPy's `size`): 1 for a number, which has no `size`.
+fn size(magnitude: &Bound<'_, PyAny>) -> PyResult<usize> {
+    match magnitude.getattr_opt("size")? {
+        Some(size) => size.extract(),
+        None => Ok(1),
+    }
+}
+
+/// `magnitude`, if it has an axis to take elements from; else a `TypeError` saying that `owner`
+/// (`"a quantity"`) with a scalar magnitude `what` (`"has no len()"`).
+fn elements<'py>(
+    magnitude: Bound<'py, PyAny>,
+    owner: &str,
+    what: &str,
+) -> PyResult<Bound<'py, PyAny>> {
+    if axes(&magnitude)? == 0 {
+        return Err(PyTypeError::new_err(format!(
+            "{owner} with a scalar magnitude {what}"
+        )));
+    }
+    Ok(magnitude)
+}
+
+/// The order of `a` and `b` by Python's `<`, `==` and `>`: `None` if none of them holds, as for
+/// NaN.
+fn order(a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyResult<Option<Ordering>> {
+    Ok(if a.lt(b)? {
+        Some(Ordering::Less)
+    } else if a.eq(b)? {
+        Some(Ordering::Equal)
+    } else if a.gt(b)? {
+        Some(Ordering::Greater)
+    } else {
+        None
+    })
+}
+
 /// Returns whether `value` is an array of objects with a quantity among them. Such an array is not
 /// a magnitude: each of its elements has a unit of its own.
 fn holds_quantities(value: &Bound<'_, PyAny>) -> PyResult<bool> {
@@ -354,13 +399,7 @@ impl PyQuantity {
     /// The magnitude, if it has an axis to take elements from; else a `TypeError` saying the
     /// quantity `what` (`"has no len()"`).
     fn elements<'py>(&self, py: Python<'py>, what: &str) -> PyResult<Bound<'py, PyAny>> {
-        let magnitude = self.magnitude_py(py);
-        if axes(&magnitude)? == 0 {
-            return Err(PyTypeError::new_err(format!(
-                "a quantity with a scalar magnitude {what}"
-            )));
-        }
-        Ok(magnitude)
+        elements(self.magnitude_py(py), "a quantity", what)
     }
 
     /// The physical order of `self` and `other`, of which at least one has a magnitude other
@@ -383,15 +422,7 @@ impl PyQuantity {
         };
         let a = a.eval(&left, Some(&right))?;
         let b = b.eval(&left, Some(&right))?;
-        Ok(if a.lt(&b)? {
-            Some(Ordering::Less)
-        } else if a.eq(&b)? {
-            Some(Ordering::Equal)
-        } else if a.gt(&b)? {
-            Some(Ordering::Greater)
-        } else {
-            None
-        })
+        order(&a, &b)
     }
 
     /// `self == other` or `self != other` (`op`), structurally: the magnitudes compared by `op`
@@ -476,10 +507,7 @@ impl PyQuantity {
     /// The shape of the magnitude: `()` for a number.
     #[getter]
     fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        match self.magnitude_py(py).getattr_opt("shape")? {
-            Some(shape) => Ok(shape),
-            None => Ok(PyTuple::empty(py).into_any()),
-        }
+        shape(&self.magnitude_py(py))
     }
 
     /// The number of axes of the magnitude: 0 for a number.
@@ -491,10 +519,7 @@ impl PyQuantity {
     /// The number of elements of the magnitude: 1 for a number.
     #[getter]
     fn size(&self, py: Python<'_>) -> PyResult<usize> {
-        match self.magnitude_py(py).getattr_opt("size")? {
-            Some(size) => size.extract(),
-            None => Ok(1),
-        }
+        size(&self.magnitude_py(py))
     }
 
     /// The length of the magnitude's first axis.
