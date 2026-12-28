@@ -8,7 +8,7 @@ use pyo3::{
     basic::CompareOp,
     exceptions::PyTypeError,
     prelude::*,
-    types::{PyBool, PyFloat},
+    types::{PyBool, PyFloat, PyType},
 };
 
 use super::{Inner as QuantityInner, PyQuantity, Value, axes, lazy::Lazy, to_py};
@@ -432,6 +432,14 @@ impl PyScaleValue {
             _ => self.object_cmp(py, other)?,
         };
         Ok(ordering.map(|ordering| ordering as i8))
+    }
+
+    /// Pickles the value as `ScaleValue(magnitude, scale)`; see `Scale` for what its scale needs.
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> (Bound<'py, PyType>, (Bound<'py, PyAny>, PyScale)) {
+        (py.get_type::<Self>(), (self.magnitude_py(py), self.scale()))
     }
 }
 

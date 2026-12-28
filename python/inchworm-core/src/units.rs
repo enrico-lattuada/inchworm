@@ -246,6 +246,61 @@ impl PyScale {
     fn __deepcopy__<'py>(slf: PyRef<'py, Self>, _memo: &Bound<'py, PyAny>) -> PyRef<'py, Self> {
         slf
     }
+
+    /// Pickles the scale as its name and its registry's name and version: the registry itself
+    /// stays in this process, and the name is read in the default registry of the process that
+    /// unpickles it. The name, not the symbol: it is what the registry files the scale under.
+    /// Fails for a scale that the default registry of this process would not read back, such as
+    /// one of another registry.
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, PickledScale)> {
+        let name = self.0.name().to_owned();
+        let default = get_default_registry(py)?;
+        let default = &default.borrow(py).0;
+        if !default
+            .parse_scale(&name)
+            .is_ok_and(|scale| scale == self.0)
+        {
+            return Err(PyUnitError::new_err(format!(
+                "cannot pickle the scale `{name}`: the default registry, in which it would \
+                be unpickled, does not read `{name}` as this scale; for a scale of another \
+                registry, make that registry the default with set_default_registry"
+            )));
+        }
+        let registry = (default.name().to_owned(), default.version().to_owned());
+        let unpickle = py.import("inchworm_units")?.getattr("_unpickle_scale")?;
+        Ok((unpickle, (name, registry)))
+    }
+}
+
+/// What a pickled scale holds: its name and the name and version of its registry.
+type PickledScale = (String, (String, String));
+
+/// The scale that `Scale.__reduce__` pickled, read in the default registry, which must have the
+/// name of the scale's registry. Pickles refer to this function by name: renaming it, or changing
+/// its parameters, makes existing pickles unreadable.
+#[pyfunction]
+#[pyo3(name = "_unpickle_scale")]
+fn unpickle_scale(py: Python<'_>, name: &str, registry: (String, String)) -> PyResult<PyScale> {
+    let default = get_default_registry(py)?;
+    let default = &default.borrow(py).0;
+    let (registry_name, version) = registry;
+    let registries = format!(
+        "it was pickled with registry `{registry_name}` (version {version}), and \
+        the default registry is `{}` (version {})",
+        default.name(),
+        default.version()
+    );
+    if registry_name != default.name() {
+        return Err(PyUnitError::new_err(format!(
+            "cannot unpickle the scale `{name}`: {registries}; make the same registry the default \
+            with set_default_registry"
+        )));
+    }
+    default.parse_scale(name).map(PyScale).map_err(|err| {
+        PyUnitError::new_err(format!(
+            "cannot unpickle the scale `{name}`: {err}; {registries}"
+        ))
+    })
 }
 
 /// A conversion from one unit to another, made by `Unit.converter_to`.
@@ -712,6 +767,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         wrap_pyfunction!(get_default_registry, m)?,
         wrap_pyfunction!(set_default_registry, m)?,
         wrap_pyfunction!(unpickle_unit, m)?,
+        wrap_pyfunction!(unpickle_scale, m)?,
     ] {
         // PyO3 names the defining module, our `units` submodule; report the public package
         // instead, as the classes do with `module = "inchworm_units"`.

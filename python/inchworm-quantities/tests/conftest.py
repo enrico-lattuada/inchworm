@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -15,19 +15,31 @@ def restore_default_registry() -> Iterator[None]:
 
 
 @pytest.fixture
-def heights() -> UnitRegistry:
-    """Meter, foot and second, with three scales: `altitude` in m, `above_airfield` in ft with
-    its zero at 250 on `altitude`, and `road_position` in m, related to neither."""
-    dims = DimensionRegistry("heights")
-    length, time = dims.add_base("length"), dims.add_base("time")
-    ureg = UnitRegistry("heights", dims)
-    m = ureg.add_base("meter", "m", length)
-    ureg.add_base("second", "s", time)
-    ft = ureg.add_derived("foot", "ft", m, factor=0.3048)
-    altitude = ureg.add_scale("altitude", "alt", m, aliases=["elevation"])
-    ureg.add_scale("above_airfield", "aal", ft, reference=altitude, zero=250.0)
-    ureg.add_scale("road_position", "pos", m)
-    return ureg
+def make_heights() -> Callable[..., UnitRegistry]:
+    """Builds a registry, named `heights` unless told otherwise: meter, foot and second, with
+    three scales: `altitude` in m, `above_airfield` in ft with its zero at 250 on `altitude`, and
+    `road_position` in m, related to neither. Each call registers them anew, as another process
+    would."""
+
+    def make(name: str = "heights") -> UnitRegistry:
+        dims = DimensionRegistry("heights")
+        length, time = dims.add_base("length"), dims.add_base("time")
+        ureg = UnitRegistry(name, dims)
+        m = ureg.add_base("meter", "m", length)
+        ureg.add_base("second", "s", time)
+        ft = ureg.add_derived("foot", "ft", m, factor=0.3048)
+        altitude = ureg.add_scale("altitude", "alt", m, aliases=["elevation"])
+        ureg.add_scale("above_airfield", "aal", ft, reference=altitude, zero=250.0)
+        ureg.add_scale("road_position", "pos", m)
+        return ureg
+
+    return make
+
+
+@pytest.fixture
+def heights(make_heights: Callable[..., UnitRegistry]) -> UnitRegistry:
+    """One registry `heights`; see `make_heights`."""
+    return make_heights()
 
 
 @pytest.fixture

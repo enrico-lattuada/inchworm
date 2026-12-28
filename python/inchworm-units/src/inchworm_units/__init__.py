@@ -14,7 +14,8 @@ from inchworm_core.units import (
     set_default_registry,
 )
 
-# Not public, but pickled units refer to it here.
+# Not public, but pickled units and scales refer to it here.
+from inchworm_core.units import _unpickle_scale as _unpickle_scale
 from inchworm_core.units import _unpickle_unit as _unpickle_unit
 
 __version__ = version("inchworm-units")
