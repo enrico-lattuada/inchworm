@@ -1,6 +1,7 @@
 """`ScaleValue`: a magnitude on a scale."""
 
 import copy
+from collections.abc import Callable
 from fractions import Fraction
 
 import numpy as np
@@ -470,6 +471,78 @@ def test_physical_cmp_takes_single_values(heights: UnitRegistry):
         ScaleValue(1500, alt).physical_cmp(values)
     with pytest.raises(TypeError):
         values.physical_cmp(Quantity(1500, heights.parse("m")))  # type: ignore[arg-type]
+
+
+def test_shape_follows_the_magnitude(heights: UnitRegistry):
+    alt = heights.parse_scale("alt")
+    table = ScaleValue(np.ones((2, 3)), alt)
+    assert (table.shape, table.ndim, table.size) == ((2, 3), 2, 6)
+    for scalar in [ScaleValue(1500, alt), ScaleValue(Fraction(1, 2), alt)]:
+        assert (scalar.shape, scalar.ndim, scalar.size) == ((), 0, 1)
+
+
+def test_indexing_and_iteration_keep_the_scale(heights: UnitRegistry):
+    aal = heights.parse_scale("aal")
+    values = ScaleValue(np.array([0.0, 500.0, 1000.0]), aal)
+    assert len(values) == 3
+    first = values[0]
+    assert isinstance(first, ScaleValue)
+    assert (first.magnitude, first.scale) == (0.0, aal)
+    assert isinstance(first.magnitude, float)
+    assert values[-1].magnitude == 1000.0
+    assert values[1:].scale == aal
+    np.testing.assert_array_equal(values[1:].magnitude, [500.0, 1000.0])
+    np.testing.assert_array_equal(values[values.magnitude > 100].magnitude, [500.0, 1000.0])
+    elements = list(values)
+    assert [element.magnitude for element in elements] == [0.0, 500.0, 1000.0]
+    assert all(isinstance(element, ScaleValue) and element.scale == aal for element in elements)
+    table = ScaleValue(np.arange(6.0).reshape(2, 3), aal)
+    assert len(table) == 2
+    assert [row.shape for row in table] == [(3,), (3,)]
+    assert table[1, 2].magnitude == 5.0
+    with pytest.raises(IndexError):
+        values[3]
+
+
+@pytest.mark.parametrize("use", [len, lambda v: v[0], iter], ids=["len", "index", "iter"])
+def test_a_single_value_has_no_elements(heights: UnitRegistry, use: Callable[[ScaleValue], object]):
+    alt = heights.parse_scale("alt")
+    for single in [ScaleValue(1500, alt), ScaleValue(Fraction(1, 2), alt)]:
+        with pytest.raises(TypeError, match="scalar magnitude"):
+            use(single)
+
+
+def test_membership_is_an_equality_and_has_none_between_values(heights: UnitRegistry):
+    alt = heights.parse_scale("alt")
+    values = ScaleValue(np.array([0.0, 1500.0]), alt)
+    assert 1500 not in values  # type: ignore[operator]
+    with pytest.raises(TypeError, match="no `==`"):
+        _ = ScaleValue(1500, alt) in values
+
+
+@pytest.mark.parametrize(
+    "convert",
+    [np.asarray, np.array, lambda v: np.array([v, v])],
+    ids=["asarray", "array", "an array of values"],
+)
+def test_a_value_holding_an_array_does_not_become_a_plain_array(
+    heights: UnitRegistry, convert: Callable[[ScaleValue], object]
+):
+    values = ScaleValue(np.array([0.0, 1500.0]), heights.parse_scale("alt"))
+    with pytest.raises(TypeError, match="value.magnitude"):
+        convert(values)
+
+
+def test_a_single_value_is_one_element_of_an_array_of_objects(heights: UnitRegistry):
+    alt = heights.parse_scale("alt")
+    one, other = ScaleValue(1500, alt), ScaleValue(250, alt)
+    boxed = np.asarray(one)
+    assert boxed.shape == () and boxed.dtype == object and boxed.item() is one
+    pair = np.array([one, other])
+    assert pair.shape == (2,) and pair[0] is one and pair[1] is other
+    assert np.asarray(one, dtype=object).item() is one
+    with pytest.raises(TypeError, match="would drop its scale"):
+        np.asarray(one, dtype=float)
 
 
 def test_numpy_ufuncs_take_no_value_on_a_scale(heights: UnitRegistry):

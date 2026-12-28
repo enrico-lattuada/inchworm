@@ -12,3 +12,6 @@ inchworm_quantities.ScaleValue.__rsub__
 # stubs, it would make quantities array-like to NumPy's stubs, which would then type `np.mean(q)`
 # as a plain float and `np.sqrt(q)` as a plain array.
 inchworm_quantities.Quantity.__array__
+
+# The same on `ScaleValue`, for the same reason.
+inchworm_quantities.ScaleValue.__array__

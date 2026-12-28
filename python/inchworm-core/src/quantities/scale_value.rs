@@ -8,7 +8,7 @@ use pyo3::{
     basic::CompareOp,
     exceptions::PyTypeError,
     prelude::*,
-    types::{PyBool, PyFloat, PyType},
+    types::{PyBool, PyFloat, PyIterator, PyTuple, PyType},
 };
 
 use super::{Inner as QuantityInner, PyQuantity, Value, axes, lazy::Lazy, to_py};
@@ -154,6 +154,18 @@ impl PyScaleValue {
             None
         })
     }
+
+    /// The magnitude, if it has an axis to take elements from; else a `TypeError` saying the
+    /// value `what` (`"has no len()"`).
+    fn elements<'py>(&self, py: Python<'py>, what: &str) -> PyResult<Bound<'py, PyAny>> {
+        let magnitude = self.magnitude_py(py);
+        if axes(&magnitude)? == 0 {
+            return Err(PyTypeError::new_err(format!(
+                "a value on a scale with a scalar magnitude {what}"
+            )));
+        }
+        Ok(magnitude)
+    }
 }
 
 #[pymethods]
@@ -194,6 +206,83 @@ impl PyScaleValue {
     #[getter]
     fn scale(&self) -> PyScale {
         PyScale(self.scale_ref().clone())
+    }
+
+    /// The shape of the magnitude: `()` for a number.
+    #[getter]
+    fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        match self.magnitude_py(py).getattr_opt("shape")? {
+            Some(shape) => Ok(shape),
+            None => Ok(PyTuple::empty(py).into_any()),
+        }
+    }
+
+    /// The number of axes of the magnitude: 0 for a number.
+    #[getter]
+    fn ndim(&self, py: Python<'_>) -> PyResult<usize> {
+        axes(&self.magnitude_py(py))
+    }
+
+    /// The number of elements of the magnitude: 1 for a number.
+    #[getter]
+    fn size(&self, py: Python<'_>) -> PyResult<usize> {
+        match self.magnitude_py(py).getattr_opt("size")? {
+            Some(size) => size.extract(),
+            None => Ok(1),
+        }
+    }
+
+    /// The length of the magnitude's first axis.
+    fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
+        self.elements(py, "has no len()")?.len()
+    }
+
+    /// The elements `key` selects (an index, a slice, a mask), on this value's scale.
+    fn __getitem__(&self, py: Python<'_>, key: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let selected = self.elements(py, "cannot be indexed")?.get_item(key)?;
+        Ok(Self::with(Value::new(&selected)?, self.scale_ref().clone()))
+    }
+
+    /// The elements along the first axis, each a value on this scale, one at a time.
+    fn __iter__(&self, py: Python<'_>) -> PyResult<ScaleValueIterator> {
+        Ok(ScaleValueIterator {
+            elements: self.elements(py, "is not iterable")?.try_iter()?.unbind(),
+            scale: self.scale_ref().clone(),
+        })
+    }
+
+    /// What NumPy makes of the value in `np.asarray(value)` and `np.array([value, value])`: one
+    /// element of an array of objects. A value holding an array is refused, since it would be
+    /// boxed as one object instead of giving its numbers, and so is any other `dtype`, which
+    /// would drop the scale: `magnitude` gives the numbers.
+    #[pyo3(signature = (dtype = None, copy = None))]
+    fn __array__<'py>(
+        slf: &Bound<'py, Self>,
+        dtype: Option<&Bound<'py, PyAny>>,
+        copy: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let _ = copy;
+        let py = slf.py();
+        if axes(&slf.get().magnitude_py(py))? > 0 {
+            return Err(PyTypeError::new_err(
+                "a value on a scale holding an array does not convert to a plain array: NumPy \
+                would box it as one object, not its numbers; use value.magnitude for the numbers",
+            ));
+        }
+        let numpy = py.import("numpy")?;
+        if let Some(dtype) = dtype {
+            let dtype = numpy.call_method1("dtype", (dtype,))?;
+            if dtype.ne(numpy.getattr("object_")?)? {
+                return Err(PyTypeError::new_err(format!(
+                    "a value on a scale does not convert to {dtype}, which would drop its \
+                    scale; use value.magnitude for its number",
+                )));
+            }
+        }
+        // A 0-d array of objects holding the value itself.
+        let boxed = numpy.call_method1("empty", ((), "object"))?;
+        boxed.set_item((), slf)?;
+        Ok(boxed)
     }
 
     /// This value read on `scale`, a scale or the name of one in the default registry. Take a
@@ -450,4 +539,29 @@ fn no_equality(op: &str) -> PyErr {
         value.is_close(other, tolerance) for equality within a tolerance, or \
         value.physical_cmp(other) for the order"
     ))
+}
+
+/// The elements of a value on a scale along its first axis, each a value on its scale: what
+/// `iter(value)` gives.
+#[pyclass(name = "ScaleValueIterator", module = "inchworm_quantities", frozen)]
+struct ScaleValueIterator {
+    elements: Py<PyIterator>,
+    scale: Scale,
+}
+
+#[pymethods]
+impl ScaleValueIterator {
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __next__(&self, py: Python<'_>) -> PyResult<Option<PyScaleValue>> {
+        let Some(element) = self.elements.bind(py).clone().next() else {
+            return Ok(None);
+        };
+        Ok(Some(PyScaleValue::with(
+            Value::new(&element?)?,
+            self.scale.clone(),
+        )))
+    }
 }
