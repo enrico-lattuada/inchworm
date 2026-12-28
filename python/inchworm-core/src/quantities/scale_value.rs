@@ -1,10 +1,17 @@
 //! [`PyScaleValue`]: the binding of `ScaleValue`, a magnitude on a scale.
 
-use inchworm_quantities::ScaleValue;
-use inchworm_units::Scale;
-use pyo3::{exceptions::PyTypeError, prelude::*, types::PyFloat};
+use std::cmp::Ordering;
 
-use super::{Inner as QuantityInner, PyQuantity, Value, lazy::Lazy, to_py};
+use inchworm_quantities::{Quantity, QuantityError, ScaleValue};
+use inchworm_units::Scale;
+use pyo3::{
+    basic::CompareOp,
+    exceptions::PyTypeError,
+    prelude::*,
+    types::{PyBool, PyFloat},
+};
+
+use super::{Inner as QuantityInner, PyQuantity, Value, axes, lazy::Lazy, to_py};
 use crate::units::{PyScale, PyUnitRegistry, ScaleLike, get_default_registry};
 
 /// A value on a scale by its magnitude: a float, computed in Rust, or any other Python value (an
@@ -18,6 +25,14 @@ enum Inner {
 /// height of 1500 m. It is counted from the zero of its scale, in the scale's unit.
 #[pyclass(name = "ScaleValue", module = "inchworm_quantities", frozen)]
 pub struct PyScaleValue(Inner);
+
+/// The right operand of `-`: a quantity, to move the value by, or another value, to take the
+/// quantity between the two. Any other operand is left to its own type.
+#[derive(FromPyObject)]
+enum Subtrahend<'py> {
+    Quantity(PyRef<'py, PyQuantity>),
+    Value(PyRef<'py, PyScaleValue>),
+}
 
 impl PyScaleValue {
     /// The value `magnitude` on `scale`.
@@ -44,15 +59,100 @@ impl PyScaleValue {
         }
     }
 
-    /// This value with a magnitude for a Rust operation to record arithmetic on.
-    fn lazy(&self) -> ScaleValue<Lazy> {
-        ScaleValue::new(Lazy::Left, self.scale_ref().clone())
+    /// This value with `slot` for a magnitude, for a Rust operation to record arithmetic on.
+    fn lazy(&self, slot: Lazy) -> ScaleValue<Lazy> {
+        ScaleValue::new(slot, self.scale_ref().clone())
     }
 
-    /// The value `result` describes, its arithmetic done on `magnitude`.
-    fn evaluate(result: &ScaleValue<Lazy>, magnitude: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let magnitude = result.magnitude().eval(magnitude, None)?;
+    /// The value `result` describes, its arithmetic done on `left` and `right`.
+    fn evaluate(
+        result: &ScaleValue<Lazy>,
+        left: &Bound<'_, PyAny>,
+        right: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let magnitude = result.magnitude().eval(left, right)?;
         Ok(Self::with(Value::new(&magnitude)?, result.scale().clone()))
+    }
+
+    /// This value moved by `quantity`: `float` on a float value and a float quantity; else
+    /// `lazy`, done by Python.
+    fn shifted(
+        &self,
+        py: Python<'_>,
+        quantity: &PyQuantity,
+        float: impl FnOnce(&ScaleValue<f64>, &Quantity<f64>) -> Result<ScaleValue<f64>, QuantityError>,
+        lazy: impl FnOnce(&ScaleValue<Lazy>, &Quantity<Lazy>) -> Result<ScaleValue<Lazy>, QuantityError>,
+    ) -> PyResult<Self> {
+        if let (Inner::Float(value), QuantityInner::Float(quantity)) = (&self.0, &quantity.0) {
+            return float(value, quantity)
+                .map(|value| Self(Inner::Float(value)))
+                .map_err(to_py);
+        }
+        let result = lazy(&self.lazy(Lazy::Left), &quantity.lazy(Lazy::Right)).map_err(to_py)?;
+        Self::evaluate(
+            &result,
+            &self.magnitude_py(py),
+            Some(&quantity.magnitude_py(py)),
+        )
+    }
+
+    /// The quantity from `other` to this value, in the unit of this value's scale.
+    fn difference(&self, py: Python<'_>, other: &Self) -> PyResult<PyQuantity> {
+        if let (Inner::Float(a), Inner::Float(b)) = (&self.0, &other.0) {
+            return a
+                .try_difference(b)
+                .map(|quantity| PyQuantity(QuantityInner::Float(quantity)))
+                .map_err(to_py);
+        }
+        let result = self
+            .lazy(Lazy::Left)
+            .try_difference(&other.lazy(Lazy::Right))
+            .map_err(to_py)?;
+        PyQuantity::evaluate(
+            &result,
+            &self.magnitude_py(py),
+            Some(&other.magnitude_py(py)),
+        )
+    }
+
+    /// `a` and `b`, each computed by Python on the magnitudes of `self` and `other`.
+    fn both<'py>(
+        &self,
+        py: Python<'py>,
+        other: &Self,
+        a: &Lazy,
+        b: &Lazy,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        let (left, right) = (self.magnitude_py(py), other.magnitude_py(py));
+        Ok((a.eval(&left, Some(&right))?, b.eval(&left, Some(&right))?))
+    }
+
+    /// The order of `self` and `other`, of which at least one has a magnitude other than float:
+    /// compared on their root scale by Python's `<` and `==`. A `TypeError` for arrays.
+    fn object_cmp(&self, py: Python<'_>, other: &Self) -> PyResult<Option<Ordering>> {
+        for magnitude in [self.magnitude_py(py), other.magnitude_py(py)] {
+            if axes(&magnitude)? > 0 {
+                return Err(PyTypeError::new_err(
+                    "arrays have no single order; physical_cmp compares one value with another",
+                ));
+            }
+        }
+        let Ok((a, b, _)) = self
+            .lazy(Lazy::Left)
+            .on_root_scale(&other.lazy(Lazy::Right))
+        else {
+            return Ok(None);
+        };
+        let (a, b) = self.both(py, other, &a, &b)?;
+        Ok(if a.lt(&b)? {
+            Some(Ordering::Less)
+        } else if a.eq(&b)? {
+            Some(Ordering::Equal)
+        } else if a.gt(&b)? {
+            Some(Ordering::Greater)
+        } else {
+            None
+        })
     }
 }
 
@@ -108,8 +208,8 @@ impl PyScaleValue {
                 .map(|value| Self(Inner::Float(value)))
                 .map_err(to_py),
             Inner::Object(_) => {
-                let result = self.lazy().to(&target).map_err(to_py)?;
-                Self::evaluate(&result, &self.magnitude_py(py))
+                let result = self.lazy(Lazy::Left).to(&target).map_err(to_py)?;
+                Self::evaluate(&result, &self.magnitude_py(py), None)
             }
         }
     }
@@ -131,7 +231,7 @@ impl PyScaleValue {
             QuantityInner::Object(_) => {
                 let result = ScaleValue::from_scale_zero(&quantity.lazy(Lazy::Left), &scale)
                     .map_err(to_py)?;
-                Self::evaluate(&result, &quantity.magnitude_py(py))
+                Self::evaluate(&result, &quantity.magnitude_py(py), None)
             }
         }
     }
@@ -143,7 +243,7 @@ impl PyScaleValue {
         match &self.0 {
             Inner::Float(value) => Ok(PyQuantity(QuantityInner::Float(value.since_scale_zero()))),
             Inner::Object(_) => PyQuantity::evaluate(
-                &self.lazy().since_scale_zero(),
+                &self.lazy(Lazy::Left).since_scale_zero(),
                 &self.magnitude_py(py),
                 None,
             ),
@@ -226,4 +326,120 @@ impl PyScaleValue {
     fn __array_ufunc__() -> Option<Py<PyAny>> {
         None
     }
+
+    /// `value + quantity`: the value moved up by the quantity, converted to the unit of the
+    /// scale, on this value's scale. On a scale in feet, `1000` plus `304.8 m` is `2000`. No
+    /// compatibility policy takes part. Two values have no sum.
+    fn __add__(&self, py: Python<'_>, rhs: &PyQuantity) -> PyResult<Self> {
+        self.shifted(py, rhs, |v, q| v.try_add(q), |v, q| v.try_add(q))
+    }
+
+    /// `quantity + value`: as `value + quantity`.
+    fn __radd__(&self, py: Python<'_>, lhs: &PyQuantity) -> PyResult<Self> {
+        self.shifted(py, lhs, |v, q| v.try_add(q), |v, q| v.try_add(q))
+    }
+
+    /// `value - quantity`: the value moved down by the quantity, on this value's scale.
+    /// `value - other`, of two values: the quantity from `other` to this value, in the unit of
+    /// this value's scale, with `other` read on that scale first. No `quantity - value`.
+    fn __sub__(&self, py: Python<'_>, rhs: Subtrahend<'_>) -> PyResult<Py<PyAny>> {
+        match rhs {
+            Subtrahend::Quantity(quantity) => {
+                let moved =
+                    self.shifted(py, &quantity, |v, q| v.try_sub(q), |v, q| v.try_sub(q))?;
+                Ok(Py::new(py, moved)?.into_any())
+            }
+            Subtrahend::Value(other) => Ok(Py::new(py, self.difference(py, &other)?)?.into_any()),
+        }
+    }
+
+    /// Raises `TypeError`: two values on scales have no `==`. The same value written on two
+    /// scales, or computed in two ways, differs by rounding, so `is_close` takes a tolerance and
+    /// `physical_cmp` gives the order. Any other type is left to Python, which answers `False`.
+    fn __eq__(&self, _other: &Self) -> PyResult<bool> {
+        Err(no_equality("=="))
+    }
+
+    /// Raises `TypeError`, as `==` does. Any other type is left to Python, which answers `True`.
+    fn __ne__(&self, _other: &Self) -> PyResult<bool> {
+        Err(no_equality("!="))
+    }
+
+    /// Raises `TypeError`: a value on a scale has no truth value. Zero on one scale is not zero
+    /// on another.
+    fn __bool__(&self) -> PyResult<bool> {
+        Err(PyTypeError::new_err(
+            "a value on a scale has no truth value, since zero on one scale is not zero on \
+            another; compare it with value.is_close(other, tolerance) or \
+            value.physical_cmp(other)",
+        ))
+    }
+
+    /// Whether `self` and `other` are no further apart than `tolerance`, a quantity:
+    /// `|a - b| <= tolerance`, with both values read on the root scale they are placed on and
+    /// the tolerance converted to its unit. Elementwise for arrays. There is no relative
+    /// tolerance: a fraction of a magnitude depends on where the zero of the scale is. Fails if
+    /// the scales are not related, if the tolerance does not convert to their unit, or if it is
+    /// negative or not a number.
+    fn is_close(
+        &self,
+        py: Python<'_>,
+        other: &Self,
+        tolerance: &PyQuantity,
+    ) -> PyResult<Py<PyAny>> {
+        if let (Inner::Float(a), Inner::Float(b), QuantityInner::Float(tolerance)) =
+            (&self.0, &other.0, &tolerance.0)
+        {
+            let close = a.is_close(b, tolerance).map_err(to_py)?;
+            return Ok(PyBool::new(py, close).to_owned().into_any().unbind());
+        }
+        let (a, b, root) = self
+            .lazy(Lazy::Left)
+            .on_root_scale(&other.lazy(Lazy::Right))
+            .map_err(to_py)?;
+        let (a, b) = self.both(py, other, &a, &b)?;
+        // The tolerance from the zero of the root scale has for magnitude the tolerance in the
+        // root's unit, converted under the rules of the float case.
+        let bound = ScaleValue::from_scale_zero(&tolerance.lazy(Lazy::Left), &root)
+            .map_err(to_py)?
+            .magnitude()
+            .eval(&tolerance.magnitude_py(py), None)?;
+        // False for a negative element and for NaN.
+        let valid = bound.rich_compare(0.0, CompareOp::Ge)?;
+        let valid = if axes(&valid)? > 0 {
+            valid.call_method0("all")?
+        } else {
+            valid
+        };
+        if !valid.is_truthy()? {
+            return Err(to_py(QuantityError::InvalidTolerance {
+                tolerance: format!("{} {}", bound.str()?, root.unit()),
+            }));
+        }
+        Ok(a.sub(&b)?
+            .abs()?
+            .rich_compare(bound, CompareOp::Le)?
+            .unbind())
+    }
+
+    /// -1, 0, or 1 as `self` is less than, equal to, or greater than `other`, compared on the
+    /// root scale both are placed on; `None` when they do not compare (unrelated scales, NaN).
+    /// Values that differ only by rounding are not equal: see `is_close`. Arrays have no single
+    /// order.
+    fn physical_cmp(&self, py: Python<'_>, other: &Self) -> PyResult<Option<i8>> {
+        let ordering = match (&self.0, &other.0) {
+            (Inner::Float(a), Inner::Float(b)) => a.physical_cmp(b),
+            _ => self.object_cmp(py, other)?,
+        };
+        Ok(ordering.map(|ordering| ordering as i8))
+    }
+}
+
+/// The error of `==` and `!=` (`op`) between two values on scales.
+fn no_equality(op: &str) -> PyErr {
+    PyTypeError::new_err(format!(
+        "values on scales have no `{op}`, since the answer would depend on rounding; use \
+        value.is_close(other, tolerance) for equality within a tolerance, or \
+        value.physical_cmp(other) for the order"
+    ))
 }

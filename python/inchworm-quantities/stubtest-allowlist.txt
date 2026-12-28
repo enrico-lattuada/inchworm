@@ -4,6 +4,10 @@
 # (`2 * q`, `2 / q`) and declared.
 inchworm_quantities.Quantity.__r(add|sub)__
 
+# The same slots on `ScaleValue`: `__radd__` is real (`quantity + value`) and declared, while
+# `__rsub__` exists only because `__sub__` does and answers `NotImplemented` to every operand.
+inchworm_quantities.ScaleValue.__rsub__
+
 # `__array__` boxes a single quantity as one object and refuses everything else. Declared in the
 # stubs, it would make quantities array-like to NumPy's stubs, which would then type `np.mean(q)`
 # as a plain float and `np.sqrt(q)` as a plain array.

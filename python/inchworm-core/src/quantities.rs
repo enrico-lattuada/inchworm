@@ -24,13 +24,13 @@ use pyo3::{
 
 use crate::{
     dimensions::PyCompatPolicy,
-    quantities::scale_value::PyScaleValue,
     units::{PySystem, PyUnit, PyUnitRegistry, UnitLike, get_default_registry},
 };
 
 use convert::convert;
 use exponent::{Exponent, not_exact};
 use lazy::Lazy;
+use scale_value::PyScaleValue;
 
 mod exceptions {
     use pyo3::{create_exception, exceptions::PyValueError};
