@@ -92,14 +92,23 @@ impl<M: Magnitude> ScaleValue<M> {
     }
 
     /// The magnitudes of `self` and `other` on the root scale both are placed on, and that
-    /// scale.
+    /// scale. Take a scale in feet with its zero at `250` on a scale in metres, which has no
+    /// reference: `1000` on the first and `500` on the second are `554.8` and `500` on the
+    /// second, in either order.
+    ///
+    /// [`physical_cmp`](Self::physical_cmp) and [`is_close`](Self::is_close) compare these
+    /// magnitudes. It is public for a magnitude they do not take, one whose conversion is not
+    /// an `f64` or does not order, to be compared in the same way.
     ///
     /// # Errors
     ///
     /// Returns [`QuantityError::Unit`] wrapping whatever [`Scale::converter_to`] returns, such
     /// as [`UnitError::UnrelatedScales`](inchworm_units::UnitError::UnrelatedScales) if the
     /// zeros of the two scales are not placed on a common scale.
-    fn on_root_scale(&self, other: &Self) -> Result<(M::Output, M::Output, Scale), QuantityError> {
+    pub fn on_root_scale(
+        &self,
+        other: &Self,
+    ) -> Result<(M::Output, M::Output, Scale), QuantityError> {
         // Checked between the two scales given, so that an error names them and not the root.
         self.scale().converter_to(other.scale())?;
         // Comparing on the root, not on either operand's scale, makes the result the same
@@ -274,6 +283,52 @@ mod tests {
 
         fn v(ureg: &UnitRegistry, magnitude: f64, name: &str) -> ScaleValue<f64> {
             ScaleValue::new(magnitude, scale(ureg, name))
+        }
+
+        mod on_root_scale {
+            use super::*;
+            use crate::test_utils::assert_close;
+
+            #[test]
+            fn gives_both_magnitudes_on_the_root_scale_in_either_order() {
+                let ureg = scales_registry();
+                // The zero of `aal` is at 250 alt, and 1000 ft are 304.8 m.
+                let (height, altitude) = (v(&ureg, 1000.0, "aal"), v(&ureg, 500.0, "alt"));
+                let (left, right, root) = height.on_root_scale(&altitude).unwrap();
+                assert_close(left, 554.8);
+                assert_close(right, 500.0);
+                assert_eq!(root, scale(&ureg, "alt"));
+
+                let (left, right, root) = altitude.on_root_scale(&height).unwrap();
+                assert_close(left, 500.0);
+                assert_close(right, 554.8);
+                assert_eq!(root, scale(&ureg, "alt"));
+            }
+
+            #[test]
+            fn reads_two_values_on_one_scale_on_its_root() {
+                let ureg = scales_registry();
+                let (low, high) = (v(&ureg, 0.0, "aal"), v(&ureg, 1000.0, "aal"));
+                let (left, right, root) = low.on_root_scale(&high).unwrap();
+                assert_close(left, 250.0);
+                assert_close(right, 554.8);
+                assert_eq!(root, scale(&ureg, "alt"));
+            }
+
+            #[test]
+            fn rejects_unrelated_scales() {
+                let ureg = scales_registry();
+                let (height, position) = (v(&ureg, 1.0, "aal"), v(&ureg, 1.0, "pos"));
+                let err = height.on_root_scale(&position).unwrap_err();
+                assert!(
+                    matches!(
+                        &err,
+                        QuantityError::Unit(UnitError::UnrelatedScales { left, right })
+                            if left == "aal" && right == "pos"
+                    ),
+                    "{err:?}"
+                );
+            }
         }
 
         mod physical_cmp {
