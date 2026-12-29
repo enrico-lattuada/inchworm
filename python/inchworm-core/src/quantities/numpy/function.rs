@@ -11,7 +11,9 @@ use pyo3::{
 };
 
 use super::{is_plain, wrap};
-use crate::quantities::{PyQuantity, convert::convert, policy_or_effective, to_py};
+use crate::quantities::{
+    PyQuantity, convert::convert, policy_or_effective, scale_value::PyScaleValue, to_py,
+};
 
 /// Where a function takes its quantities.
 #[derive(Clone, Copy)]
@@ -122,15 +124,6 @@ const FUNCTIONS: &[(&str, Operands, UnitRule)] = {
     ]
 };
 
-/// Where the function `name` takes its quantities and how it treats their units, if quantities
-/// support it.
-fn entry(name: &str) -> Option<(Operands, UnitRule)> {
-    FUNCTIONS
-        .iter()
-        .find(|(func, ..)| *func == name)
-        .map(|&(_, operands, rule)| (operands, rule))
-}
-
 /// The names of the functions in the table, for its tests.
 pub(in crate::quantities) fn supported() -> Vec<&'static str> {
     FUNCTIONS.iter().map(|(name, ..)| *name).collect()
@@ -169,19 +162,178 @@ fn signature<'u>(rule: UnitRule, units: &[Option<&'u Unit>]) -> (Signature, Vec<
     }
 }
 
-/// Whether `value` is a quantity, or a list or tuple holding one.
-fn holds_quantity(value: &Bound<'_, PyAny>) -> PyResult<bool> {
-    if value.is_instance_of::<PyQuantity>() {
-        return Ok(true);
-    }
-    if value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>() {
-        for item in value.try_iter()? {
-            if item?.is_instance_of::<PyQuantity>() {
-                return Ok(true);
-            }
+/// Which of the two classes a function is called for.
+#[derive(Clone, Copy)]
+enum Class {
+    Quantity,
+    #[expect(
+        dead_code,
+        reason = "for the functions on values on scales, which come next"
+    )]
+    ScaleValue,
+}
+
+impl Class {
+    /// What the class is called in a message.
+    fn plural(self) -> &'static str {
+        match self {
+            Self::Quantity => "quantities",
+            Self::ScaleValue => "values on scales",
         }
     }
-    Ok(false)
+
+    /// The Python class.
+    fn type_object(self, py: Python<'_>) -> Bound<'_, PyType> {
+        match self {
+            Self::Quantity => py.get_type::<PyQuantity>(),
+            Self::ScaleValue => py.get_type::<PyScaleValue>(),
+        }
+    }
+
+    /// Whether `value` is of the class, or a list or tuple holding one of it.
+    fn is_in(self, value: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let class = self.type_object(value.py());
+        if value.is_instance(&class)? {
+            return Ok(true);
+        }
+        if value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>() {
+            for item in value.try_iter()? {
+                if item?.is_instance(&class)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// A call of a function of the table for one of the two classes: its arguments, and the operands
+/// among them.
+struct Call<'py> {
+    class: Class,
+    name: String,
+    operands: Operands,
+    /// The positional arguments.
+    args: Vec<Bound<'py, PyAny>>,
+    /// The values holding the operands: the arguments, or the sequence in the first one.
+    values: Vec<Bound<'py, PyAny>>,
+    /// Where the operands are among `values`: those given and not `None`.
+    positions: Vec<usize>,
+}
+
+impl<'py> Call<'py> {
+    /// The call of NumPy's `func` on `args` and `kwargs` for `class`, with the function's
+    /// rule; `None` if it is not for `class` to answer: another type with its own
+    /// `__array_function__` among `types`, or a function that is not in the table.
+    ///
+    /// # Errors
+    ///
+    /// Returns `TypeError` for a keyword argument the classes do not support, and for a call
+    /// with no operand given by position.
+    fn new(
+        class: Class,
+        func: &Bound<'py, PyAny>,
+        types: &Bound<'py, PyAny>,
+        args: &Bound<'py, PyTuple>,
+        kwargs: &Bound<'py, PyDict>,
+    ) -> PyResult<Option<(Self, UnitRule)>> {
+        let py = func.py();
+        let numpy = py.import("numpy")?;
+        let ndarray = numpy.getattr("ndarray")?;
+        let own = class.type_object(py);
+        for kind in types.try_iter()? {
+            let kind = kind?;
+            let kind = kind.cast::<PyType>()?;
+            if !kind.is_subclass(&own)? && !kind.is_subclass(&ndarray)? {
+                return Ok(None);
+            }
+        }
+        let name: String = func.getattr("__name__")?.extract()?;
+        if !numpy.getattr(name.as_str()).is_ok_and(|own| own.is(func)) {
+            return Ok(None);
+        }
+        let Some(&(_, operands, rule)) = FUNCTIONS.iter().find(|(func, ..)| *func == name) else {
+            return Ok(None);
+        };
+        for key in ["out", "initial", "prepend", "append"] {
+            if kwargs.contains(key)? {
+                return Err(PyTypeError::new_err(format!(
+                    "{key}= is not supported on {}",
+                    class.plural()
+                )));
+            }
+        }
+        let args: Vec<Bound<'py, PyAny>> = args.iter().collect();
+        let values: Vec<Bound<'py, PyAny>> = match operands {
+            Operands::Sequence => match args.first() {
+                Some(sequence) => sequence.try_iter()?.collect::<PyResult<_>>()?,
+                None => Vec::new(),
+            },
+            Operands::First | Operands::At(_) => args.clone(),
+        };
+        let positions: Vec<usize> = match operands {
+            Operands::First => vec![0],
+            Operands::At(positions) => positions.to_vec(),
+            Operands::Sequence => (0..values.len()).collect(),
+        };
+        let positions: Vec<usize> = positions
+            .into_iter()
+            .filter(|&i| values.get(i).is_some_and(|value| !value.is_none()))
+            .collect();
+        let call = Self {
+            class,
+            name,
+            operands,
+            args,
+            values,
+            positions,
+        };
+        if call.positions.is_empty() {
+            return Err(call.misplaced());
+        }
+        Ok(Some((call, rule)))
+    }
+
+    /// The operands, in order.
+    fn operands(&self) -> impl Iterator<Item = &Bound<'py, PyAny>> {
+        self.positions.iter().map(|&i| &self.values[i])
+    }
+
+    /// The error of a quantity or a value on a scale given where the function takes none.
+    fn misplaced(&self) -> PyErr {
+        PyTypeError::new_err(format!(
+            "{} takes {} only as its array arguments, given by position",
+            self.name,
+            self.class.plural()
+        ))
+    }
+
+    /// The result of `func` with `magnitudes` in place of the operands.
+    fn run(
+        mut self,
+        func: &Bound<'py, PyAny>,
+        magnitudes: Vec<Bound<'py, PyAny>>,
+        kwargs: &Bound<'py, PyDict>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = func.py();
+        for (&i, magnitude) in self.positions.iter().zip(magnitudes) {
+            self.values[i] = magnitude;
+        }
+        let args = match self.operands {
+            Operands::Sequence => {
+                self.args[0] = PyList::new(py, &self.values)?.into_any();
+                &self.args
+            }
+            Operands::First | Operands::At(_) => &self.values,
+        };
+        // One of the class anywhere else would bring NumPy back here, endlessly.
+        for value in args.iter().cloned().chain(kwargs.values()) {
+            if self.class.is_in(&value)? {
+                return Err(self.misplaced());
+            }
+        }
+        func.call(PyTuple::new(py, args)?, Some(kwargs))
+    }
 }
 
 /// `Quantity.__array_function__`: NumPy's function `func` on `args` and `kwargs`, of which
@@ -196,57 +348,13 @@ pub(in crate::quantities) fn array_function<'py>(
     kwargs: &Bound<'py, PyDict>,
 ) -> PyResult<Py<PyAny>> {
     let py = func.py();
+    let Some((call, rule)) = Call::new(Class::Quantity, func, types, args, kwargs)? else {
+        return Ok(py.NotImplemented());
+    };
     let numpy = py.import("numpy")?;
-    let ndarray = numpy.getattr("ndarray")?;
-    let quantity = py.get_type::<PyQuantity>();
-    for kind in types.try_iter()? {
-        let kind = kind?;
-        let kind = kind.cast::<PyType>()?;
-        if !kind.is_subclass(&quantity)? && !kind.is_subclass(&ndarray)? {
-            return Ok(py.NotImplemented());
-        }
-    }
-    let name: String = func.getattr("__name__")?.extract()?;
-    if !numpy.getattr(name.as_str()).is_ok_and(|own| own.is(func)) {
-        return Ok(py.NotImplemented());
-    }
-    let Some((operands, rule)) = entry(&name) else {
-        return Ok(py.NotImplemented());
-    };
-    for key in ["out", "initial", "prepend", "append"] {
-        if kwargs.contains(key)? {
-            return Err(PyTypeError::new_err(format!(
-                "{key}= is not supported on quantities"
-            )));
-        }
-    }
-    let mut args: Vec<Bound<'py, PyAny>> = args.iter().collect();
-    // The values holding the operands: the arguments, or the sequence in the first one.
-    let mut values: Vec<Bound<'py, PyAny>> = match operands {
-        Operands::Sequence => match args.first() {
-            Some(sequence) => sequence.try_iter()?.collect::<PyResult<_>>()?,
-            None => Vec::new(),
-        },
-        Operands::First | Operands::At(_) => args.clone(),
-    };
-    let positions: Vec<usize> = match operands {
-        Operands::First => vec![0],
-        Operands::At(positions) => positions.to_vec(),
-        Operands::Sequence => (0..values.len()).collect(),
-    };
-    let positions: Vec<usize> = positions
-        .into_iter()
-        .filter(|&i| values.get(i).is_some_and(|value| !value.is_none()))
-        .collect();
-    if positions.is_empty() {
-        return Err(PyTypeError::new_err(format!(
-            "{name} takes quantities only as its array arguments, given by position"
-        )));
-    }
-    let mut units = Vec::with_capacity(positions.len());
-    let mut magnitudes = Vec::with_capacity(positions.len());
-    for &i in &positions {
-        let value = &values[i];
+    let mut units = Vec::new();
+    let mut magnitudes = Vec::new();
+    for value in call.operands() {
         if let Ok(quantity) = value.cast::<PyQuantity>() {
             let quantity = quantity.get();
             units.push(Some(quantity.unit_ref().clone()));
@@ -263,25 +371,15 @@ pub(in crate::quantities) fn array_function<'py>(
     let plan = signature
         .plan(&planned_units, &policy_or_effective(py, None)?)
         .map_err(to_py)?;
-    for ((&i, magnitude), conversion) in positions.iter().zip(magnitudes).zip(plan.conversions()) {
-        values[i] = match conversion {
-            Some(converter) => convert(magnitude, *converter)?,
-            None => magnitude,
-        };
-    }
-    match operands {
-        Operands::Sequence => args[0] = PyList::new(py, values)?.into_any(),
-        Operands::First | Operands::At(_) => args = values,
-    }
-    // A quantity anywhere else would bring NumPy back here, endlessly.
-    for value in args.iter().cloned().chain(kwargs.values()) {
-        if holds_quantity(&value)? {
-            return Err(PyTypeError::new_err(format!(
-                "{name} takes quantities only as its array arguments, given by position"
-            )));
-        }
-    }
-    let result = func.call(PyTuple::new(py, args)?, Some(kwargs))?;
+    let converted = magnitudes
+        .into_iter()
+        .zip(plan.conversions())
+        .map(|(magnitude, conversion)| match conversion {
+            Some(converter) => convert(magnitude, *converter),
+            None => Ok(magnitude),
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    let result = call.run(func, converted, kwargs)?;
     let unit = match (rule, &plan.outputs()[0]) {
         (UnitRule::Number, _) | (_, None) => None,
         (UnitRule::SquaredSpread, Some(unit)) => {
