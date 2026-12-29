@@ -1,9 +1,9 @@
-//! NumPy's functions on quantities: how each function treats units, and
-//! `Quantity.__array_function__`.
+//! NumPy's functions on quantities and on values on scales: how each function treats units and
+//! how it trests values, `Quantity.__array_function__` and `ScaleValue.__array_function__`.
 
 use inchworm_dimensions::Exp;
 use inchworm_quantities::{Readings, Requirement, ResultUnit, Signature};
-use inchworm_units::Unit;
+use inchworm_units::{Scale, Unit};
 use pyo3::{
     exceptions::PyTypeError,
     prelude::*,
@@ -15,7 +15,7 @@ use crate::quantities::{
     PyQuantity, convert::convert, policy_or_effective, scale_value::PyScaleValue, to_py,
 };
 
-/// Where a function takes its quantities.
+/// Where a function takes its operands: quantities, or values on scales.
 #[derive(Clone, Copy)]
 enum Operands {
     /// The first argument: `np.mean(q)`.
@@ -43,90 +43,113 @@ enum UnitRule {
     Join,
 }
 
+/// How a function treats values on scales. The zero of a scale is a choice, so a function takes
+/// values only where its answer is the same whichever related scale they are read on.
+#[derive(Clone, Copy)]
+enum ScaleRule {
+    /// A plain number, the same on any scale: a shape, the index of the largest element.
+    Invariant,
+    /// Elements picked or rearranged, on their scale; values of one family are read on the
+    /// first one's scale: `sort`, `max`, `concatenate`.
+    Selection,
+    /// An average of the elements, a value on their scale: `mean`, `median`.
+    Mean,
+    /// Differences of the elements, a quantity in the unit of their scale: `diff`, `std`.
+    Difference,
+    /// The square of a difference: `var`.
+    SquaredDifference,
+    /// Its answer would depend on the scale the values are read on: `sum`, `nonzero`, `round`.
+    Rejected,
+}
+
 /// NumPy's functions that quantities support, where each takes its quantities and how it treats
 /// their units. Any other function is left to NumPy, which raises `TypeError`.
-const FUNCTIONS: &[(&str, Operands, UnitRule)] = {
+const FUNCTIONS: &[(&str, Operands, UnitRule, ScaleRule)] = {
     use Operands::*;
+    use ScaleRule::*;
     use UnitRule::*;
     &[
         // Shapes, indices, and counts.
-        ("shape", First, Number),
-        ("ndim", First, Number),
-        ("size", First, Number),
-        ("argmax", First, Number),
-        ("argmin", First, Number),
-        ("nanargmax", First, Number),
-        ("nanargmin", First, Number),
-        ("argsort", First, Number),
-        ("argwhere", First, Number),
-        ("nonzero", First, Number),
-        ("flatnonzero", First, Number),
-        ("count_nonzero", First, Number),
+        ("shape", First, Number, Invariant),
+        ("ndim", First, Number, Invariant),
+        ("size", First, Number, Invariant),
+        ("argmax", First, Number, Invariant),
+        ("argmin", First, Number, Invariant),
+        ("nanargmax", First, Number, Invariant),
+        ("nanargmin", First, Number, Invariant),
+        ("argsort", First, Number, Invariant),
+        ("argwhere", First, Number, Rejected),
+        ("nonzero", First, Number, Rejected),
+        ("flatnonzero", First, Number, Rejected),
+        ("count_nonzero", First, Number, Rejected),
         // The elements rearranged, selected, or averaged, in their unit.
-        ("reshape", First, Same),
-        ("ravel", First, Same),
-        ("transpose", First, Same),
-        ("squeeze", First, Same),
-        ("expand_dims", First, Same),
-        ("moveaxis", First, Same),
-        ("swapaxes", First, Same),
-        ("broadcast_to", First, Same),
-        ("flip", First, Same),
-        ("fliplr", First, Same),
-        ("flipud", First, Same),
-        ("roll", First, Same),
-        ("rot90", First, Same),
-        ("copy", First, Same),
-        ("take", First, Same),
-        ("repeat", First, Same),
-        ("tile", First, Same),
-        ("sort", First, Same),
-        ("partition", First, Same),
-        ("round", First, Same),
-        ("around", First, Same),
-        ("max", First, Same),
-        ("min", First, Same),
-        ("amax", First, Same),
-        ("amin", First, Same),
-        ("nanmax", First, Same),
-        ("nanmin", First, Same),
-        ("mean", First, Same),
-        ("nanmean", First, Same),
-        ("median", First, Same),
-        ("nanmedian", First, Same),
-        ("percentile", First, Same),
-        ("nanpercentile", First, Same),
-        ("quantile", First, Same),
-        ("nanquantile", First, Same),
+        ("reshape", First, Same, Selection),
+        ("ravel", First, Same, Selection),
+        ("transpose", First, Same, Selection),
+        ("squeeze", First, Same, Selection),
+        ("expand_dims", First, Same, Selection),
+        ("moveaxis", First, Same, Selection),
+        ("swapaxes", First, Same, Selection),
+        ("broadcast_to", First, Same, Selection),
+        ("flip", First, Same, Selection),
+        ("fliplr", First, Same, Selection),
+        ("flipud", First, Same, Selection),
+        ("roll", First, Same, Selection),
+        ("rot90", First, Same, Selection),
+        ("copy", First, Same, Selection),
+        ("take", First, Same, Selection),
+        ("repeat", First, Same, Selection),
+        ("tile", First, Same, Selection),
+        ("sort", First, Same, Selection),
+        ("partition", First, Same, Selection),
+        ("round", First, Same, Rejected),
+        ("around", First, Same, Rejected),
+        ("max", First, Same, Selection),
+        ("min", First, Same, Selection),
+        ("amax", First, Same, Selection),
+        ("amin", First, Same, Selection),
+        ("nanmax", First, Same, Selection),
+        ("nanmin", First, Same, Selection),
+        ("mean", First, Same, Mean),
+        ("nanmean", First, Same, Mean),
+        ("median", First, Same, Mean),
+        ("nanmedian", First, Same, Mean),
+        ("percentile", First, Same, Mean),
+        ("nanpercentile", First, Same, Mean),
+        ("quantile", First, Same, Mean),
+        ("nanquantile", First, Same, Mean),
         // Sums.
-        ("sum", First, Sum),
-        ("nansum", First, Sum),
-        ("cumsum", First, Sum),
-        ("nancumsum", First, Sum),
-        ("cumulative_sum", First, Sum),
+        ("sum", First, Sum, Rejected),
+        ("nansum", First, Sum, Rejected),
+        ("cumsum", First, Sum, Rejected),
+        ("nancumsum", First, Sum, Rejected),
+        ("cumulative_sum", First, Sum, Rejected),
         // Spreads.
-        ("diff", First, Spread),
-        ("ptp", First, Spread),
-        ("std", First, Spread),
-        ("nanstd", First, Spread),
-        ("var", First, SquaredSpread),
-        ("nanvar", First, SquaredSpread),
+        ("diff", First, Spread, Difference),
+        ("ptp", First, Spread, Difference),
+        ("std", First, Spread, Difference),
+        ("nanstd", First, Spread, Difference),
+        ("var", First, SquaredSpread, SquaredDifference),
+        ("nanvar", First, SquaredSpread, SquaredDifference),
         // Joins.
-        ("concatenate", Sequence, Join),
-        ("stack", Sequence, Join),
-        ("hstack", Sequence, Join),
-        ("vstack", Sequence, Join),
-        ("dstack", Sequence, Join),
-        ("column_stack", Sequence, Join),
-        ("append", At(&[0, 1]), Join),
-        ("where", At(&[1, 2]), Join),
-        ("clip", At(&[0, 1, 2]), Join),
+        ("concatenate", Sequence, Join, Selection),
+        ("stack", Sequence, Join, Selection),
+        ("hstack", Sequence, Join, Selection),
+        ("vstack", Sequence, Join, Selection),
+        ("dstack", Sequence, Join, Selection),
+        ("column_stack", Sequence, Join, Selection),
+        ("append", At(&[0, 1]), Join, Selection),
+        ("where", At(&[1, 2]), Join, Selection),
+        ("clip", At(&[0, 1, 2]), Join, Selection),
     ]
 };
 
 /// The names of the functions in the table, for its tests.
-pub(in crate::quantities) fn supported() -> Vec<&'static str> {
-    FUNCTIONS.iter().map(|(name, ..)| *name).collect()
+pub(in crate::quantities) fn supported() -> Vec<(&'static str, bool)> {
+    FUNCTIONS
+        .iter()
+        .map(|(name, .., scales)| (*name, !matches!(scales, ScaleRule::Rejected)))
+        .collect()
 }
 
 /// The signature of a function following `rule` on quantities in `units`, and the units to plan
@@ -166,10 +189,6 @@ fn signature<'u>(rule: UnitRule, units: &[Option<&'u Unit>]) -> (Signature, Vec<
 #[derive(Clone, Copy)]
 enum Class {
     Quantity,
-    #[expect(
-        dead_code,
-        reason = "for the functions on values on scales, which come next"
-    )]
     ScaleValue,
 }
 
@@ -222,8 +241,8 @@ struct Call<'py> {
 }
 
 impl<'py> Call<'py> {
-    /// The call of NumPy's `func` on `args` and `kwargs` for `class`, with the function's
-    /// rule; `None` if it is not for `class` to answer: another type with its own
+    /// The call of NumPy's `func` on `args` and `kwargs` for `class`, with the function's two
+    /// rules; `None` if it is not for `class` to answer: another type with its own
     /// `__array_function__` among `types`, or a function that is not in the table.
     ///
     /// # Errors
@@ -236,7 +255,7 @@ impl<'py> Call<'py> {
         types: &Bound<'py, PyAny>,
         args: &Bound<'py, PyTuple>,
         kwargs: &Bound<'py, PyDict>,
-    ) -> PyResult<Option<(Self, UnitRule)>> {
+    ) -> PyResult<Option<(Self, UnitRule, ScaleRule)>> {
         let py = func.py();
         let numpy = py.import("numpy")?;
         let ndarray = numpy.getattr("ndarray")?;
@@ -252,10 +271,11 @@ impl<'py> Call<'py> {
         if !numpy.getattr(name.as_str()).is_ok_and(|own| own.is(func)) {
             return Ok(None);
         }
-        let Some(&(_, operands, rule)) = FUNCTIONS.iter().find(|(func, ..)| *func == name) else {
+        let Some(&(_, operands, units, scales)) = FUNCTIONS.iter().find(|(func, ..)| *func == name)
+        else {
             return Ok(None);
         };
-        for key in ["out", "initial", "prepend", "append"] {
+        for key in ["out", "initial", "prepend", "append", "mean"] {
             if kwargs.contains(key)? {
                 return Err(PyTypeError::new_err(format!(
                     "{key}= is not supported on {}",
@@ -291,7 +311,7 @@ impl<'py> Call<'py> {
         if call.positions.is_empty() {
             return Err(call.misplaced());
         }
-        Ok(Some((call, rule)))
+        Ok(Some((call, units, scales)))
     }
 
     /// The operands, in order.
@@ -334,6 +354,21 @@ impl<'py> Call<'py> {
         }
         func.call(PyTuple::new(py, args)?, Some(kwargs))
     }
+
+    /// Whether the call is `np.diff(x, n=0)`, which gives `x` back.
+    fn is_zeroth_difference(&self, kwargs: &Bound<'py, PyDict>) -> PyResult<bool> {
+        if self.name != "diff" {
+            return Ok(false);
+        }
+        let n = match self.args.get(1) {
+            Some(n) => Some(n.clone()),
+            None => kwargs.get_item("n")?,
+        };
+        match n {
+            Some(n) => n.eq(0),
+            None => Ok(false),
+        }
+    }
 }
 
 /// `Quantity.__array_function__`: NumPy's function `func` on `args` and `kwargs`, of which
@@ -348,7 +383,7 @@ pub(in crate::quantities) fn array_function<'py>(
     kwargs: &Bound<'py, PyDict>,
 ) -> PyResult<Py<PyAny>> {
     let py = func.py();
-    let Some((call, rule)) = Call::new(Class::Quantity, func, types, args, kwargs)? else {
+    let Some((call, rule, _)) = Call::new(Class::Quantity, func, types, args, kwargs)? else {
         return Ok(py.NotImplemented());
     };
     let numpy = py.import("numpy")?;
@@ -388,4 +423,80 @@ pub(in crate::quantities) fn array_function<'py>(
         (_, Some(unit)) => Some(unit.clone()),
     };
     wrap(result, unit.as_ref())
+}
+
+/// `ScaleValue.__array_function__`: NumPy's function `func` on `args` and `kwargs`, of which
+/// `types` have `__array_function__`. The values are read on the first one's scale, the function
+/// runs on the magnitudes, and its [`ScaleRule`] says what the result is: a number, a value on
+/// that scale, or a quantity in the scale's unit. `NotImplemented` for a function that is not
+/// in the table, or for another type with its own `__array_function__` (a quantity), so that
+/// NumPy raises `TypeError`.
+///
+/// # Errors
+///
+/// Returns `TypeError` for a function whose answer would depend on the scale, for an operand
+/// that is not a value on a scale, and for `np.diff(x, n=0)`, which gives `x` back; fails if the
+/// scales are not related.
+pub(in crate::quantities) fn scale_function<'py>(
+    func: &Bound<'py, PyAny>,
+    types: &Bound<'py, PyAny>,
+    args: &Bound<'py, PyTuple>,
+    kwargs: &Bound<'py, PyDict>,
+) -> PyResult<Py<PyAny>> {
+    let py = func.py();
+    let Some((call, _, rule)) = Call::new(Class::ScaleValue, func, types, args, kwargs)? else {
+        return Ok(py.NotImplemented());
+    };
+    if matches!(rule, ScaleRule::Rejected) {
+        return Err(PyTypeError::new_err(format!(
+            "{name} takes no value on a scale, since its answer would depend on the scale the \
+            values are read on; it takes value.since_scale_zero(), the quantities from the zero \
+            of one scale",
+            name = call.name
+        )));
+    }
+    if matches!(rule, ScaleRule::Difference) && call.is_zeroth_difference(kwargs)? {
+        return Err(PyTypeError::new_err(
+            "diff with n=0 gives the values back, which are no differences",
+        ));
+    }
+    if !call
+        .operands()
+        .any(|operand| operand.is_instance_of::<PyScaleValue>())
+    {
+        return Err(call.misplaced());
+    }
+    let numpy = py.import("numpy")?;
+    let mut scale: Option<Scale> = None;
+    let mut magnitudes = Vec::new();
+    for operand in call.operands() {
+        let Ok(value) = operand.cast::<PyScaleValue>() else {
+            // An array of quantities has an error of its own; any other operand is on no
+            // scale.
+            is_plain(operand, &numpy)?;
+            return Err(PyTypeError::new_err(format!(
+                "{} cannot take a value on a scale together with {}, which is on no scale",
+                call.name,
+                operand.get_type().name()?
+            )));
+        };
+        let value = value.get();
+        let scale = scale.get_or_insert_with(|| value.scale_ref().clone());
+        magnitudes.push(value.read_on(py, scale)?.magnitude_py(py));
+    }
+    let scale = scale.expect("a call has an operand");
+    let result = call.run(func, magnitudes, kwargs)?;
+    let unit = || Unit::Delta(scale.unit().clone());
+    match rule {
+        ScaleRule::Invariant => Ok(result.unbind()),
+        ScaleRule::Selection | ScaleRule::Mean => {
+            Ok(Py::new(py, PyScaleValue::wrap(&result, scale)?)?.into_any())
+        }
+        ScaleRule::Difference => wrap(result, Some(&unit())),
+        ScaleRule::SquaredDifference => {
+            let squared = unit().try_pow(Exp::int(2)).map_err(crate::units::to_py)?;
+            wrap(result, Some(&squared))
+        }
+        ScaleRule::Rejected => unreachable!("refused above"),
+    }
 }

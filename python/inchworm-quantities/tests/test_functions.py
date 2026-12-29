@@ -56,14 +56,16 @@ REJECTED: dict[str, tuple[Callable[[], Any], type[Exception]]] = {
     "out=": (lambda: np.sum(LENGTHS, out=np.empty(())), TypeError),
     "initial=": (lambda: np.sum(LENGTHS, initial=1), TypeError),
     "prepend=": (lambda: np.diff(LENGTHS, prepend=0), TypeError),
+    "mean=": (lambda: np.std(LENGTHS, mean=0.5), TypeError),
     "a quantity by keyword": (lambda: np.mean(a=LENGTHS), TypeError),
     "a quantity elsewhere": (lambda: np.percentile(np.arange(3.0), Q(50, "1")), TypeError),
 }
 
 
 def test_every_function_in_the_table_is_numpy_s_once():
-    assert len(_numpy_functions) == len(set(_numpy_functions))
-    for name in _numpy_functions:
+    names = [name for name, _ in _numpy_functions]
+    assert len(names) == len(set(names))
+    for name in names:
         assert hasattr(getattr(np, name), "_implementation"), name  # dispatches to quantities
 
 

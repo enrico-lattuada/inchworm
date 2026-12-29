@@ -440,6 +440,19 @@ impl PyScaleValue {
         numpy::ufunc::scale_ufunc(ufunc, method, inputs, kwargs)
     }
 
+    /// NumPy's other functions on values on scales (`np.mean(v)`, `np.concatenate([a, b])`):
+    /// those whose answer does not depend on where the zero of a scale is; any other raises
+    /// `TypeError`.
+    fn __array_function__<'py>(
+        &self,
+        func: &Bound<'py, PyAny>,
+        types: &Bound<'py, PyAny>,
+        args: &Bound<'py, PyTuple>,
+        kwargs: &Bound<'py, PyDict>,
+    ) -> PyResult<Py<PyAny>> {
+        numpy::function::scale_function(func, types, args, kwargs)
+    }
+
     /// `value + quantity`: the value moved up by the quantity, converted to the unit of the
     /// scale, on this value's scale. On a scale in feet, `1000` plus `304.8 m` is `2000`. No
     /// compatibility policy takes part. Two values have no sum.
