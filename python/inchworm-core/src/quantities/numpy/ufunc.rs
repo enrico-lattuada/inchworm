@@ -1,4 +1,6 @@
-//! NumPy's ufuncs on quantities: each ufunc's [`Signature`], and `Quantity.__array_ufunc__`.
+//! NumPy's ufuncs on quantities and on values on scales: each ufunc's [`Signature`] for
+//! quantities and its [`ScaleRule`] for values, `Quantity.__array_ufunc__` and
+//! `ScaleValue.__array_ufunc__`.
 
 use inchworm_dimensions::Exp;
 use inchworm_quantities::{Readings, Requirement, ResultUnit, Signature};
@@ -15,7 +17,9 @@ use crate::quantities::{
     PyQuantity,
     convert::convert,
     exponent::{Exponent, not_exact},
-    policy_or_effective, to_py,
+    policy_or_effective,
+    scale_value::{PyScaleValue, no_equality},
+    to_py,
 };
 
 /// How a ufunc treats the units of its arguments and results.
@@ -69,13 +73,37 @@ enum UnitRule {
     Rejected,
 }
 
-/// Every ufunc of NumPy 2.4, by name, with how it treats units.
-const UFUNCS: &[(&str, UnitRule)] = {
+/// How a ufunc treats values on a scale. The zero of a scale is a choice, so a ufunc takes values
+/// only where its answer is the same whichever related scale they are read on.
+#[derive(Clone, Copy)]
+enum ScaleRule {
+    /// `+x`: the value as it is.
+    Identity,
+    /// `x + y`: a value moved up by a quantity, in either order; a value.
+    Shift,
+    /// `x - y`: a value moved down by a quantity, a value; or the quantity between two values.
+    Difference,
+    /// Two values of a family, `y` read on `x`'s scale, and one of the two: `maximum`.
+    Selection,
+    /// Two values of a family, both read on their root scale, a number: `less`.
+    Comparison,
+    /// Refused between two values, as `==` is: `equal`.
+    Equality,
+    /// Any value, a number: `isnan`.
+    Predicate,
+    /// Its answer would depend on where the zero of the scale is: `multiply`, `sign`.
+    Rejected,
+}
+
+/// Every ufunc of NumPy 2.4, by name, with how it treats units and how it treats values on
+/// scales.
+const UFUNCS: &[(&str, UnitRule, ScaleRule)] = {
     use UnitRule::*;
     const UNARY: UnitRule = Dimensionless {
         arguments: 1,
         results: 1,
     };
+    const NO: ScaleRule = ScaleRule::Rejected;
     const BINARY: UnitRule = Dimensionless {
         arguments: 2,
         results: 1,
@@ -85,113 +113,141 @@ const UFUNCS: &[(&str, UnitRule)] = {
         results: 2,
     };
     &[
-        ("multiply", Product),
-        ("matmul", Product),
-        ("vecdot", Product),
-        ("matvec", Product),
-        ("vecmat", Product),
-        ("divide", Quotient),
-        ("sqrt", Power(1, 2)),
-        ("cbrt", Power(1, 3)),
-        ("square", Power(2, 1)),
-        ("reciprocal", Power(-1, 1)),
-        ("absolute", Power(1, 1)),
-        ("fabs", Power(1, 1)),
-        ("negative", Power(1, 1)),
-        ("conjugate", Power(1, 1)),
-        ("positive", Positive),
-        ("power", Exponentiation),
-        ("float_power", Exponentiation),
-        ("add", Sum),
-        ("subtract", Difference),
-        ("maximum", Extremum),
-        ("minimum", Extremum),
-        ("fmax", Extremum),
-        ("fmin", Extremum),
-        ("remainder", SameKind),
-        ("fmod", SameKind),
-        ("hypot", SameKind),
-        ("greater", Comparison),
-        ("greater_equal", Comparison),
-        ("less", Comparison),
-        ("less_equal", Comparison),
-        ("equal", Comparison),
-        ("not_equal", Comparison),
-        ("floor_divide", FloorDivide),
-        ("divmod", DivMod),
-        ("isfinite", Predicate),
-        ("isinf", Predicate),
-        ("isnan", Predicate),
-        ("signbit", Sign),
-        ("sign", Sign),
-        ("copysign", CopySign),
-        ("ldexp", LdExp),
-        ("heaviside", Heaviside),
-        ("sin", Trigonometric),
-        ("cos", Trigonometric),
-        ("tan", Trigonometric),
-        ("arcsin", InverseTrigonometric),
-        ("arccos", InverseTrigonometric),
-        ("arctan", InverseTrigonometric),
-        ("arctan2", Arctan2),
-        ("exp", UNARY),
-        ("exp2", UNARY),
-        ("expm1", UNARY),
-        ("log", UNARY),
-        ("log2", UNARY),
-        ("log10", UNARY),
-        ("log1p", UNARY),
-        ("sinh", UNARY),
-        ("cosh", UNARY),
-        ("tanh", UNARY),
-        ("arcsinh", UNARY),
-        ("arccosh", UNARY),
-        ("arctanh", UNARY),
-        ("floor", UNARY),
-        ("ceil", UNARY),
-        ("trunc", UNARY),
-        ("rint", UNARY),
-        ("spacing", UNARY),
-        ("logaddexp", BINARY),
-        ("logaddexp2", BINARY),
-        ("nextafter", BINARY),
-        ("frexp", SPLIT),
-        ("modf", SPLIT),
-        ("deg2rad", Rejected),
-        ("rad2deg", Rejected),
-        ("radians", Rejected),
-        ("degrees", Rejected),
-        ("bitwise_and", Rejected),
-        ("bitwise_or", Rejected),
-        ("bitwise_xor", Rejected),
-        ("bitwise_count", Rejected),
-        ("invert", Rejected),
-        ("left_shift", Rejected),
-        ("right_shift", Rejected),
-        ("gcd", Rejected),
-        ("lcm", Rejected),
-        ("logical_and", Rejected),
-        ("logical_or", Rejected),
-        ("logical_xor", Rejected),
-        ("logical_not", Rejected),
-        ("isnat", Rejected),
+        ("multiply", Product, NO),
+        ("matmul", Product, NO),
+        ("vecdot", Product, NO),
+        ("matvec", Product, NO),
+        ("vecmat", Product, NO),
+        ("divide", Quotient, NO),
+        ("sqrt", Power(1, 2), NO),
+        ("cbrt", Power(1, 3), NO),
+        ("square", Power(2, 1), NO),
+        ("reciprocal", Power(-1, 1), NO),
+        ("absolute", Power(1, 1), NO),
+        ("fabs", Power(1, 1), NO),
+        ("negative", Power(1, 1), NO),
+        ("conjugate", Power(1, 1), NO),
+        ("positive", Positive, ScaleRule::Identity),
+        ("power", Exponentiation, NO),
+        ("float_power", Exponentiation, NO),
+        ("add", Sum, ScaleRule::Shift),
+        ("subtract", Difference, ScaleRule::Difference),
+        ("maximum", Extremum, ScaleRule::Selection),
+        ("minimum", Extremum, ScaleRule::Selection),
+        ("fmax", Extremum, ScaleRule::Selection),
+        ("fmin", Extremum, ScaleRule::Selection),
+        ("remainder", SameKind, NO),
+        ("fmod", SameKind, NO),
+        ("hypot", SameKind, NO),
+        ("greater", Comparison, ScaleRule::Comparison),
+        ("greater_equal", Comparison, ScaleRule::Comparison),
+        ("less", Comparison, ScaleRule::Comparison),
+        ("less_equal", Comparison, ScaleRule::Comparison),
+        ("equal", Comparison, ScaleRule::Equality),
+        ("not_equal", Comparison, ScaleRule::Equality),
+        ("floor_divide", FloorDivide, NO),
+        ("divmod", DivMod, NO),
+        ("isfinite", Predicate, ScaleRule::Predicate),
+        ("isinf", Predicate, ScaleRule::Predicate),
+        ("isnan", Predicate, ScaleRule::Predicate),
+        ("signbit", Sign, NO),
+        ("sign", Sign, NO),
+        ("copysign", CopySign, NO),
+        ("ldexp", LdExp, NO),
+        ("heaviside", Heaviside, NO),
+        ("sin", Trigonometric, NO),
+        ("cos", Trigonometric, NO),
+        ("tan", Trigonometric, NO),
+        ("arcsin", InverseTrigonometric, NO),
+        ("arccos", InverseTrigonometric, NO),
+        ("arctan", InverseTrigonometric, NO),
+        ("arctan2", Arctan2, NO),
+        ("exp", UNARY, NO),
+        ("exp2", UNARY, NO),
+        ("expm1", UNARY, NO),
+        ("log", UNARY, NO),
+        ("log2", UNARY, NO),
+        ("log10", UNARY, NO),
+        ("log1p", UNARY, NO),
+        ("sinh", UNARY, NO),
+        ("cosh", UNARY, NO),
+        ("tanh", UNARY, NO),
+        ("arcsinh", UNARY, NO),
+        ("arccosh", UNARY, NO),
+        ("arctanh", UNARY, NO),
+        ("floor", UNARY, NO),
+        ("ceil", UNARY, NO),
+        ("trunc", UNARY, NO),
+        ("rint", UNARY, NO),
+        ("spacing", UNARY, NO),
+        ("logaddexp", BINARY, NO),
+        ("logaddexp2", BINARY, NO),
+        ("nextafter", BINARY, NO),
+        ("frexp", SPLIT, NO),
+        ("modf", SPLIT, NO),
+        ("deg2rad", Rejected, NO),
+        ("rad2deg", Rejected, NO),
+        ("radians", Rejected, NO),
+        ("degrees", Rejected, NO),
+        ("bitwise_and", Rejected, NO),
+        ("bitwise_or", Rejected, NO),
+        ("bitwise_xor", Rejected, NO),
+        ("bitwise_count", Rejected, NO),
+        ("invert", Rejected, NO),
+        ("left_shift", Rejected, NO),
+        ("right_shift", Rejected, NO),
+        ("gcd", Rejected, NO),
+        ("lcm", Rejected, NO),
+        ("logical_and", Rejected, NO),
+        ("logical_or", Rejected, NO),
+        ("logical_xor", Rejected, NO),
+        ("logical_not", Rejected, NO),
+        ("isnat", Rejected, NO),
     ]
 };
 
-/// The unit rule of NumPy's ufunc named `name`, if it is in the table.
-fn rule_of(name: &str) -> Option<UnitRule> {
-    UFUNCS
+/// The name of `ufunc` and its two rules, if it is NumPy's own and in the table.
+fn rules_of(ufunc: &Bound<'_, PyAny>) -> PyResult<Option<(String, UnitRule, ScaleRule)>> {
+    let py = ufunc.py();
+    let name: String = ufunc.getattr("__name__")?.extract()?;
+    let numpy = py.import("numpy")?;
+    if !numpy.getattr(name.as_str()).is_ok_and(|own| own.is(ufunc)) {
+        return Ok(None);
+    }
+    Ok(UFUNCS
         .iter()
-        .find(|(func, _)| *func == name)
-        .map(|&(_, rule)| rule)
+        .find(|(func, ..)| *func == name)
+        .map(|&(_, rule, scale_rule)| (name, rule, scale_rule)))
 }
 
-/// Each of NumPy's ufuncs by name, with whether quantities support it.
-pub(in crate::quantities) fn support() -> Vec<(&'static str, bool)> {
+/// Each of NumPy's ufuncs by name, with whether quantities support it, then whether values on
+/// scales do.
+pub(in crate::quantities) fn support() -> Vec<(&'static str, bool, bool)> {
     UFUNCS
         .iter()
-        .map(|(name, rule)| (*name, !matches!(rule, UnitRule::Rejected)))
+        .map(|(name, rule, scale_rule)| {
+            (
+                *name,
+                !matches!(rule, UnitRule::Rejected),
+                !matches!(scale_rule, ScaleRule::Rejected | ScaleRule::Equality),
+            )
+        })
         .collect()
+}
+
+/// A `TypeError` if `kwargs` has one of `keys`, which `owner` ("quantities") do not support.
+fn refuse_keywords(kwargs: Option<&Bound<'_, PyDict>>, keys: &[&str], owner: &str) -> PyResult<()> {
+    let Some(kwargs) = kwargs else {
+        return Ok(());
+    };
+    for key in keys {
+        if kwargs.contains(key)? {
+            return Err(PyTypeError::new_err(format!(
+                "{key}= is not supported on {owner}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// What a ufunc of two arguments of a kind gives.
@@ -328,12 +384,8 @@ pub(in crate::quantities) fn array_ufunc<'py>(
     kwargs: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Py<PyAny>> {
     let py = ufunc.py();
-    let name: String = ufunc.getattr("__name__")?.extract()?;
     let numpy = py.import("numpy")?;
-    if !numpy.getattr(name.as_str()).is_ok_and(|own| own.is(ufunc)) {
-        return Ok(py.NotImplemented());
-    }
-    let Some(rule) = rule_of(&name) else {
+    let Some((name, rule, _)) = rules_of(ufunc)? else {
         return Ok(py.NotImplemented());
     };
     let reduction = match method {
@@ -342,15 +394,7 @@ pub(in crate::quantities) fn array_ufunc<'py>(
         "accumulate" if name == "add" => true,
         _ => return Ok(py.NotImplemented()),
     };
-    if let Some(kwargs) = kwargs {
-        for key in ["out", "where", "initial"] {
-            if kwargs.contains(key)? {
-                return Err(PyTypeError::new_err(format!(
-                    "{key}= is not supported on quantities"
-                )));
-            }
-        }
-    }
+    refuse_keywords(kwargs, &["out", "where", "initial"], "quantities")?;
     let mut units = Vec::new();
     let mut magnitudes = Vec::new();
     for input in inputs.iter() {
@@ -414,4 +458,98 @@ pub(in crate::quantities) fn array_ufunc<'py>(
         .map(|(result, unit)| wrap(result?, unit.as_ref()))
         .collect::<PyResult<Vec<_>>>()?;
     Ok(PyTuple::new(py, wrapped)?.into_any().unbind())
+}
+
+/// An input of a ufunc that takes values on scales.
+#[derive(FromPyObject)]
+enum Operand<'py> {
+    Value(PyRef<'py, PyScaleValue>),
+    Quantity(PyRef<'py, PyQuantity>),
+}
+
+/// `ScaleValue.__array_ufunc__`: `ufunc`'s `method` on `inputs`, at least one of them a value on
+/// a scale. The ufunc's [`ScaleRule`] says which inputs it takes and what the result is: a value,
+/// a quantity or a number. `add` and `subtract` are the operators `+` and `-`, and `positive`
+/// is the operator `+value`. `NotImplemented` for a ufunc, a method or an input the rule does
+/// not take (a plain number, two values to add), so that NumPy raises `TypeError`, as the
+/// operators do.
+///
+/// Methods: `__call__`; `reduce` of `maximum`, `minimum`, `fmax` and `fmin`, whose result stays
+/// on the input's scale.
+pub(in crate::quantities) fn scale_ufunc<'py>(
+    ufunc: &Bound<'py, PyAny>,
+    method: &str,
+    inputs: &Bound<'py, PyTuple>,
+    kwargs: Option<&Bound<'py, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    use Operand::{Quantity, Value};
+    let py = ufunc.py();
+    let Some((name, _, rule)) = rules_of(ufunc)? else {
+        return Ok(py.NotImplemented());
+    };
+    let function = match (method, rule) {
+        ("__call__", _) => ufunc.clone(),
+        ("reduce", ScaleRule::Selection) => ufunc.getattr(method)?,
+        _ => return Ok(py.NotImplemented()),
+    };
+    refuse_keywords(kwargs, &["out", "where", "initial"], "values on scales")?;
+    let numpy = py.import("numpy")?;
+    let mut operands = Vec::with_capacity(inputs.len());
+    for input in inputs.iter() {
+        let Ok(operand) = input.extract::<Operand<'_>>() else {
+            // An array of quantities has an error of its own; any other input is left to its
+            // own type.
+            is_plain(&input, &numpy)?;
+            return Ok(py.NotImplemented());
+        };
+        operands.push(operand);
+    }
+    let on = |value: &PyScaleValue, result: Bound<'py, PyAny>| -> PyResult<Py<PyAny>> {
+        Ok(Py::new(py, PyScaleValue::wrap(&result, value.scale_ref().clone())?)?.into_any())
+    };
+    match (rule, operands.as_slice()) {
+        (
+            ScaleRule::Shift,
+            [Value(value), Quantity(quantity)] | [Quantity(quantity), Value(value)],
+        ) => {
+            no_keywords(&name, kwargs)?;
+            Ok(Py::new(py, value.plus(py, quantity)?)?.into_any())
+        }
+        (ScaleRule::Difference, [Value(value), Quantity(quantity)]) => {
+            no_keywords(&name, kwargs)?;
+            Ok(Py::new(py, value.minus(py, quantity)?)?.into_any())
+        }
+        (ScaleRule::Difference, [Value(value), Value(other)]) => {
+            no_keywords(&name, kwargs)?;
+            Ok(Py::new(py, value.difference(py, other)?)?.into_any())
+        }
+        // One input is `+x` or a reduction; two are a call.
+        (ScaleRule::Identity | ScaleRule::Selection, [Value(value)]) => {
+            on(value, function.call((value.magnitude_py(py),), kwargs)?)
+        }
+        (ScaleRule::Selection, [Value(value), Value(other)]) => {
+            let other = other.read_on(py, value.scale_ref())?;
+            let magnitudes = (value.magnitude_py(py), other.magnitude_py(py));
+            on(value, function.call(magnitudes, kwargs)?)
+        }
+        (ScaleRule::Comparison, [Value(value), Value(other)]) => Ok(function
+            .call(value.on_root_scale(py, other)?, kwargs)?
+            .unbind()),
+        (ScaleRule::Equality, [Value(_), Value(_)]) => Err(no_equality(&format!("np.{name}"))),
+        (ScaleRule::Predicate, [Value(value)]) => {
+            Ok(function.call((value.magnitude_py(py),), kwargs)?.unbind())
+        }
+        _ => Ok(py.NotImplemented()),
+    }
+}
+
+/// A `TypeError` if `kwargs` has a keyword: `name` on values on scales is an operator, which
+/// takes none.
+fn no_keywords(name: &str, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    match kwargs.and_then(|kwargs| kwargs.keys().iter().next()) {
+        Some(key) => Err(PyTypeError::new_err(format!(
+            "{key}= is not supported by {name} on values on scales"
+        ))),
+        None => Ok(()),
+    }
 }

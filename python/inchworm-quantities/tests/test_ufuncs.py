@@ -104,7 +104,7 @@ def test_a_fraction_does_not_make_an_array_of_objects():
 
 
 def test_every_numpy_ufunc_is_in_the_table_once():
-    names = [name for name, _ in _numpy_ufuncs]
+    names = [name for name, *_ in _numpy_ufuncs]
     assert len(names) == len(set(names))
     ufuncs = {ufunc.__name__ for ufunc in vars(np).values() if isinstance(ufunc, np.ufunc)}
     assert ufuncs == set(names)

@@ -294,17 +294,6 @@ def test_values_have_no_other_arithmetic(heights: UnitRegistry):
         _ = -value  # type: ignore[operator]
 
 
-def test_python_operators_with_a_numpy_array_take_no_value(heights: UnitRegistry):
-    value = ScaleValue(1500, heights.parse_scale("alt"))
-    numbers = np.array([1.0, 2.0])
-    with pytest.raises(TypeError):
-        _ = numbers + value
-    with pytest.raises(TypeError):
-        _ = value + numbers
-    with pytest.raises(TypeError):
-        _ = numbers - value
-
-
 def test_adding_in_place_gives_a_new_value(heights: UnitRegistry):
     aal = heights.parse_scale("aal")
     value = start = ScaleValue(1000, aal)
@@ -336,7 +325,7 @@ def test_two_values_have_no_equality(heights: UnitRegistry):
 def test_a_value_equals_nothing_of_another_type(heights: UnitRegistry):
     value = ScaleValue(1000, heights.parse_scale("aal"))
     height = Quantity(1000, heights.parse("ft"))
-    for other in [None, 1000, 1000.0, "1000 aal", height, np.array([1000.0])]:
+    for other in [None, 1000, 1000.0, "1000 aal", height]:
         assert (value == other) is False
         assert (other == value) is False
         assert (value != other) is True
@@ -545,14 +534,18 @@ def test_a_single_value_is_one_element_of_an_array_of_objects(heights: UnitRegis
         np.asarray(one, dtype=float)
 
 
-def test_numpy_ufuncs_take_no_value_on_a_scale(heights: UnitRegistry):
-    value = ScaleValue(1500, heights.parse_scale("alt"))
-    with pytest.raises(TypeError, match="does not support ufuncs"):
-        np.add(np.array([1.0, 2.0]), value)
-    with pytest.raises(TypeError, match="does not support ufuncs"):
-        np.equal(value, value)
-    with pytest.raises(TypeError, match="does not support ufuncs"):
-        np.add(Quantity(1, heights.parse("m")), value)
+def test_plus_gives_the_same_value(heights: UnitRegistry):
+    aal = heights.parse_scale("aal")
+    same = +ScaleValue(1000, aal)
+    assert same.magnitude == 1000.0 and isinstance(same.magnitude, float)
+    assert same.scale == aal
+    exact = +ScaleValue(Fraction(1, 2), aal)
+    assert exact.magnitude == Fraction(1, 2) and isinstance(exact.magnitude, Fraction)
+    numbers = np.array([0.0, 1000.0])
+    copied = +ScaleValue(numbers, aal)
+    np.testing.assert_array_equal(copied.magnitude, numbers)
+    assert copied.magnitude is not numbers
+    assert copied.scale == aal
 
 
 def test_reports_the_public_package():
